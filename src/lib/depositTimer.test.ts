@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   canClickDepositDone,
   computeCheckingProgressPercent,
+  computeMailTimerProgressPercent,
   DEPOSIT_CHECKING_SECONDS,
   DEPOSIT_MAIL_TIMER_SECONDS,
   formatCountdownClock,
@@ -24,12 +25,19 @@ describe('depositTimer pure countdown helpers', () => {
     assert.equal(formatCountdownClock(Number.NaN), '00:00');
   });
 
-  it('locks the Done button once the 1:15 timer hits 0 or while submitting', () => {
-    assert.equal(canClickDepositDone(75, false), true);
-    assert.equal(canClickDepositDone(1, false), true);
-    assert.equal(canClickDepositDone(0, false), false);
-    assert.equal(canClickDepositDone(-5, false), false);
-    assert.equal(canClickDepositDone(42, true), false);
+  it('locks the Done button during the 1:15 timer and unlocks only at 00:00', () => {
+    assert.equal(canClickDepositDone(75, false), false);
+    assert.equal(canClickDepositDone(30, false), false);
+    assert.equal(canClickDepositDone(1, false), false);
+    assert.equal(canClickDepositDone(0, false), true);
+    assert.equal(canClickDepositDone(0, true), false);
+  });
+
+  it('computes 1:15 mail wait progress bar from 0% to 100%', () => {
+    assert.equal(computeMailTimerProgressPercent(75), 0);
+    assert.equal(computeMailTimerProgressPercent(0), 100);
+    assert.equal(computeMailTimerProgressPercent(-5), 100);
+    assert.equal(computeMailTimerProgressPercent(90), 0);
   });
 
   it('computes checking progress bar percentage from 0% to 100%', () => {

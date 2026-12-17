@@ -9,6 +9,7 @@ import {
   Copy,
   ExternalLink,
   Loader2,
+  Lock,
   Mail,
   MessageSquare,
   RefreshCw,
@@ -30,6 +31,7 @@ import {
   DEPOSIT_MAIL_TIMER_SECONDS,
   canClickDepositDone,
   computeCheckingProgressPercent,
+  computeMailTimerProgressPercent,
   formatCountdownClock,
 } from '../../lib/depositTimer';
 import { lookupRobloxAccount } from '../../lib/robloxAuth';
@@ -233,10 +235,6 @@ export function DepositModal({
     if (selectedPets.length === 0 && parsedGems <= 0 && !note.trim()) return;
     setMailSecondsLeft(DEPOSIT_MAIL_TIMER_SECONDS);
     setStep('send');
-  };
-
-  const handleRestartMailTimer = () => {
-    setMailSecondsLeft(DEPOSIT_MAIL_TIMER_SECONDS);
   };
 
   const handleConfirmSent = async () => {
@@ -604,33 +602,31 @@ export function DepositModal({
                     data-testid="deposit-mail-timer"
                     className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border font-mono-num text-xs font-extrabold ${
                       mailSecondsLeft <= 0
-                        ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
-                        : mailSecondsLeft <= 15
-                          ? 'bg-amber-500/15 border-amber-500/45 text-amber-300 animate-pulse'
-                          : 'bg-sky-500/15 border-sky-500/35 text-sky-300'
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-amber-500/15 border-amber-500/45 text-amber-300'
                     }`}
                   >
-                    <Clock className="w-3.5 h-3.5" />
+                    {mailSecondsLeft > 0 ? (
+                      <Lock className="w-3.5 h-3.5" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}
                     <span>
                       {mailSecondsLeft > 0
-                        ? `Time left: ${formatCountdownClock(mailSecondsLeft)}`
-                        : '00:00 — Expired'}
+                        ? `Done unlocks in ${formatCountdownClock(mailSecondsLeft)}`
+                        : '00:00 — Ready to Click Done'}
                     </span>
                   </div>
                 </div>
 
-                {/* Live 1:15 Timer Bar */}
+                {/* Live 1:15 Unlock Progress Bar */}
                 <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
                   <div
                     className={`h-full transition-all duration-1000 ${
-                      mailSecondsLeft <= 0
-                        ? 'bg-rose-500'
-                        : mailSecondsLeft <= 15
-                          ? 'bg-amber-400'
-                          : 'bg-emerald-400'
+                      mailSecondsLeft <= 0 ? 'bg-emerald-400' : 'bg-amber-400'
                     }`}
                     style={{
-                      width: `${Math.round((mailSecondsLeft / DEPOSIT_MAIL_TIMER_SECONDS) * 100)}%`,
+                      width: `${Math.max(2, computeMailTimerProgressPercent(mailSecondsLeft))}%`,
                     }}
                   />
                 </div>
@@ -643,7 +639,7 @@ export function DepositModal({
                   />
                   <div>
                     <p className="text-xs font-semibold text-amber-300 uppercase tracking-wider">
-                      Step 2 · Mail in Pet Simulator 99 (1:15 Limit)
+                      Step 2 · Mail in Pet Simulator 99 (1:15 Wait)
                     </p>
                     <h3 className="font-display text-lg font-bold text-white mt-1">
                       Mail your item to @{holderUsername}
@@ -661,8 +657,8 @@ export function DepositModal({
                         <strong className="text-white">item(s)</strong>
                       )}{' '}
                       via the <strong className="text-white">PS99 Mailbox</strong> to{' '}
-                      <strong className="text-amber-300">@{holderUsername}</strong> before the{' '}
-                      <strong className="text-sky-300">1:15 timer</strong> runs out, then click{' '}
+                      <strong className="text-amber-300">@{holderUsername}</strong>. Wait for the{' '}
+                      <strong className="text-sky-300">1:15 timer</strong> to finish, then click{' '}
                       <strong className="text-white">Done</strong>.
                     </p>
                   </div>
@@ -690,30 +686,19 @@ export function DepositModal({
                   </div>
                 </div>
 
-                {mailSecondsLeft <= 0 ? (
-                  <div className="rounded-xl bg-rose-500/10 border border-rose-500/35 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-200">
-                    <div className="flex items-start gap-2">
-                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                      <span>
-                        Your <strong>1:15</strong> deposit window expired. You cannot click Done after time runs out — restart the timer to try again.
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      data-testid="deposit-restart-timer-btn"
-                      onClick={handleRestartMailTimer}
-                      className="inline-flex items-center justify-center gap-1.5 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/45 text-rose-200 font-bold px-3 py-1.5 rounded-lg whitespace-nowrap cursor-pointer shrink-0"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Restart 1:15</span>
-                    </button>
+                {mailSecondsLeft > 0 ? (
+                  <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 p-3.5 flex items-start gap-2.5 text-xs text-amber-200/95">
+                    <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                      Include <strong className="text-white">@{robloxUsername || discordUsername}</strong> in your PS99 mail message. The <strong>Done</strong> button is locked for{' '}
+                      <strong className="font-mono-num text-white">{formatCountdownClock(mailSecondsLeft)}</strong> so you have time to send the mail first.
+                    </span>
                   </div>
                 ) : (
-                  <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 flex items-start gap-2.5 text-xs text-amber-200/90">
-                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/35 p-3.5 flex items-start gap-2.5 text-xs text-emerald-200">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                     <span>
-                      Include <strong className="text-white">@{robloxUsername || discordUsername}</strong> in your PS99 mail message and click <strong>Done</strong> within{' '}
-                      <strong className="font-mono-num text-white">{formatCountdownClock(mailSecondsLeft)}</strong> so we can check your deposit and create your private Discord ticket.
+                      The <strong>1:15</strong> timer is complete! Click <strong>Done</strong> below to check the PS99 Mailbox and open your private Discord ticket.
                     </span>
                   </div>
                 )}
@@ -723,13 +708,19 @@ export function DepositModal({
                   data-testid="deposit-done-btn"
                   disabled={!canClickDepositDone(mailSecondsLeft, submitting)}
                   onClick={handleConfirmSent}
-                  className="w-full bg-[#e11d48] hover:bg-[#f43f5e] disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-semibold text-sm py-3 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full bg-[#e11d48] hover:bg-[#f43f5e] disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-slate-700 disabled:cursor-not-allowed text-white font-semibold text-sm py-3 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
-                  {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
+                  {submitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : mailSecondsLeft > 0 ? (
+                    <Lock className="w-4 h-4" />
+                  ) : (
+                    <Mail className="w-4 h-4" />
+                  )}
                   <span>
                     {mailSecondsLeft > 0
-                      ? `Done — I Mailed It to @${holderUsername}`
-                      : 'Time Expired (1:15 Limit Reached)'}
+                      ? `Wait ${formatCountdownClock(mailSecondsLeft)} to Click Done`
+                      : `Done — I Mailed It to @${holderUsername}`}
                   </span>
                 </button>
               </div>

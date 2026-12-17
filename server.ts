@@ -2377,6 +2377,7 @@ app.post('/api/discord/link-roblox', async (req, res) => {
 
 // 16. Create Private Discord Ticket Channel (or onsite queue for Roblox-verified withdrawals)
 app.post('/api/discord/tickets/create', async (req, res) => {
+  await ensureStoreHydrated();
   const caller = await resolveActiveCaller(req);
 
   if (!req.headers.authorization && !isAllowedRequestOrigin(req.headers.origin, req)) {
@@ -2384,7 +2385,30 @@ app.post('/api/discord/tickets/create', async (req, res) => {
     return;
   }
 
-  if (!caller || !caller.stored) {
+  if (!caller) {
+    res.status(401).json({ error: 'Please sign in with Discord or Roblox first.' });
+    return;
+  }
+
+  let storedUser = caller.stored;
+  if (!storedUser && caller.discordSession?.discordUser?.id) {
+    upsertDiscordProfile(caller.discordSession.discordUser.id, {
+      discordUsername: caller.discordSession.discordUser.username,
+      discordDisplayName: caller.discordSession.discordUser.globalName,
+      discordAvatarUrl: caller.discordSession.discordUser.avatarUrl,
+    });
+    storedUser = findStoredUserByUid(`discord_${caller.discordSession.discordUser.id}`);
+  } else if (!storedUser && caller.robloxSession?.robloxId) {
+    upsertRobloxProfile(caller.robloxSession.robloxId, {
+      robloxUsername: caller.robloxSession.robloxUsername,
+      displayName: caller.robloxSession.displayName,
+      avatarUrl: caller.robloxSession.avatarUrl,
+      isVerified: true,
+    });
+    storedUser = findStoredUserByUid(`roblox_${caller.robloxSession.robloxId}`);
+  }
+
+  if (!storedUser) {
     res.status(401).json({ error: 'Please sign in with Discord or Roblox first.' });
     return;
   }
@@ -2395,11 +2419,12 @@ app.post('/api/discord/tickets/create', async (req, res) => {
 
   const discordId =
     caller.discordId ||
-    caller.stored.discordId ||
+    caller.discordSession?.discordUser?.id ||
+    storedUser.discordId ||
     (typeof req.body?.discordId === 'string' ? req.body.discordId.trim().slice(0, 32) : '');
   const discordUsername =
     caller.discordSession?.discordUser.username ||
-    caller.stored.discordUsername ||
+    storedUser.discordUsername ||
     (typeof req.body?.discordUsername === 'string'
       ? req.body.discordUsername.trim().slice(0, 64)
       : '');
@@ -2422,11 +2447,11 @@ app.post('/api/discord/tickets/create', async (req, res) => {
       ? req.body.holderRobloxUsername.trim().slice(0, 32)
       : getSiteConfigServer().holderRobloxUsername || OWNER_ROBLOX_USERNAME;
 
-  const robloxId = Math.max(0, Math.round(Number(req.body?.robloxId) || caller.stored.robloxId || 0));
+  const robloxId = Math.max(0, Math.round(Number(req.body?.robloxId) || storedUser.robloxId || 0));
   const robloxUsername =
     typeof req.body?.robloxUsername === 'string' && req.body.robloxUsername.trim()
       ? req.body.robloxUsername.trim().slice(0, 32)
-      : caller.stored.robloxUsername || discordUsername || 'Player';
+      : storedUser.robloxUsername || discordUsername || 'Player';
 
   const tradeId =
     typeof req.body?.tradeId === 'string' && /^[a-zA-Z0-9_-]{4,128}$/.test(req.body.tradeId)
@@ -2434,12 +2459,12 @@ app.post('/api/discord/tickets/create', async (req, res) => {
       : `tr-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
 
   if (type === 'withdraw_gems') {
-    if (gemAmount <= 0 || caller.stored.gems < gemAmount) {
+    if (gemAmount <= 0 || storedUser.gems < gemAmount) {
       res.status(400).json({ error: 'Insufficient Gems balance.' });
       return;
     }
-    updateStoredUserFields(caller.stored.uid, { gems: caller.stored.gems - gemAmount });
-    appendUserTransaction(caller.stored.uid, {
+    updateStoredUserFields(storedUser.uid, { gems: storedUser.gems - gemAmount });
+    appendUserTransaction(storedUser.uid, {
       id: `tx-wd-${tradeId}`,
       discordId,
       robloxId,
@@ -2451,14 +2476,14 @@ app.post('/api/discord/tickets/create', async (req, res) => {
     });
   } else if (type === 'withdraw_items') {
     const ids = new Set(items.map((p: { id: string }) => p.id));
-    const remaining = caller.stored.inventory.filter((p) => !ids.has(p.id));
-    if (items.length === 0 || caller.stored.inventory.length - remaining.length !== items.length) {
+    const remaining = storedUser.inventory.filter((p) => !ids.has(p.id));
+    if (items.length === 0 || storedUser.inventory.length - remaining.length !== items.length) {
       res.status(400).json({ error: 'Selected pets are no longer in your vault.' });
       return;
     }
     const val = items.reduce((a: number, p: { value?: number }) => a + (Number(p.value) || 0), 0);
-    updateStoredUserFields(caller.stored.uid, { inventory: remaining });
-    appendUserTransaction(caller.stored.uid, {
+    updateStoredUserFields(storedUser.uid, { inventory: remaining });
+    appendUserTransaction(storedUser.uid, {
       id: `tx-wd-${tradeId}`,
       discordId,
       robloxId,
@@ -2472,9 +2497,9 @@ app.post('/api/discord/tickets/create', async (req, res) => {
 
   const trade: DiscordTicketTrade = {
     id: tradeId,
-    uid: caller.stored.uid,
+    uid: storedUser.uid,
     discordId: discordId || '',
-    discordUsername: discordUsername || caller.stored.robloxUsername || 'Player',
+    discordUsername: discordUsername || storedUser.robloxUsername || 'Player',
     robloxId,
     robloxUsername,
     type,
@@ -2489,6 +2514,7 @@ app.post('/api/discord/tickets/create', async (req, res) => {
 
   if (discordId && /^\d{15,22}$/.test(discordId)) {
     const ticketRes = await createDepositTicketChannel(trade, holderRobloxUsername);
+    await flushStoreToRemote();
     res.json({
       ok: true,
       trade: getTradeTicket(tradeId) || trade,
@@ -2500,6 +2526,7 @@ app.post('/api/discord/tickets/create', async (req, res) => {
   }
 
   saveTradeTicket(trade);
+  await flushStoreToRemote();
   res.json({
     ok: true,
     trade,

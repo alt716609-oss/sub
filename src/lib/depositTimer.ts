@@ -8,8 +8,21 @@ export function formatCountdownClock(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+/**
+ * Done button stays LOCKED while the 1:15 mail timer is still counting down (> 0)
+ * and unlocks once the timer finishes (=== 0) and no submission is in flight.
+ */
 export function canClickDepositDone(secondsRemaining: number, isSubmitting: boolean): boolean {
-  return !isSubmitting && Number.isFinite(secondsRemaining) && secondsRemaining > 0;
+  return !isSubmitting && Number.isFinite(secondsRemaining) && secondsRemaining <= 0;
+}
+
+export function computeMailTimerProgressPercent(
+  secondsRemaining: number,
+  totalSeconds = DEPOSIT_MAIL_TIMER_SECONDS
+): number {
+  if (totalSeconds <= 0) return 100;
+  const clamped = Math.min(totalSeconds, Math.max(0, secondsRemaining));
+  return Math.round(((totalSeconds - clamped) / totalSeconds) * 100);
 }
 
 export function computeCheckingProgressPercent(

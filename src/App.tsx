@@ -1591,7 +1591,12 @@ export default function App() {
     gemAmount: number,
     note: string
   ): Promise<{ ticketUrl?: string | null; ticketError?: string | null }> => {
-    if (!user) return {};
+    const resolvedDiscordId = user?.discordId || discordSession?.discordUser?.id || '';
+    const resolvedDiscordUsername =
+      user?.discordUsername || discordSession?.discordUser?.username || '';
+    if (!user && !resolvedDiscordId) {
+      return { ticketUrl: null, ticketError: 'Please sign in with Discord before opening a deposit ticket.' };
+    }
     const cleanItems = items.map(sanitizePetForFirestore);
     const roundedGems = Math.max(0, Math.round(Number(gemAmount) || 0));
     const tradeId = `tr-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
@@ -1610,11 +1615,11 @@ export default function App() {
           items: cleanItems,
           gemAmount: roundedGems,
           note: note.slice(0, 200),
-          robloxId: user.robloxId,
-          robloxUsername: user.username,
-          discordId: user.discordId,
-          discordUsername: user.discordUsername,
-          holderRobloxUsername: siteConfig.holderRobloxUsername,
+          robloxId: user?.robloxId || 0,
+          robloxUsername: user?.robloxUsername || user?.username || resolvedDiscordUsername || 'Player',
+          discordId: resolvedDiscordId,
+          discordUsername: resolvedDiscordUsername,
+          holderRobloxUsername: siteConfig.holderRobloxUsername || 'littlechimp_og',
         }),
       });
       const ticketData = await ticketRes.json().catch(() => ({}));
@@ -1634,8 +1639,8 @@ export default function App() {
       notify(
         'Deposit Ticket Opened',
         ticketUrl
-          ? `Private Discord ticket opened for @${siteConfig.holderRobloxUsername}.`
-          : `Trade or PS99 Mail @${siteConfig.holderRobloxUsername} to confirm.`
+          ? `Private Discord ticket opened for @${siteConfig.holderRobloxUsername || 'littlechimp_og'}.`
+          : `Trade or PS99 Mail @${siteConfig.holderRobloxUsername || 'littlechimp_og'} to confirm.`
       );
     }
     return { ticketUrl, ticketError };

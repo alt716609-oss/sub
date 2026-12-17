@@ -989,6 +989,57 @@ export async function addDiscordUserToGuild(
   }
 }
 
+async function resolveActiveTicketGuildId(botToken: string): Promise<string | null> {
+  const configuredGuildId = getGuildIdFromEnv();
+  const client = globalBotRef.__ps99DiscordClient;
+
+  if (client?.isReady()) {
+    if (configuredGuildId) {
+      if (client.guilds.cache.has(configuredGuildId)) return configuredGuildId;
+      try {
+        const fetched = await client.guilds.fetch(configuredGuildId);
+        if (fetched?.id) return fetched.id;
+      } catch {
+        // Configured guild ID not joined — fall back to a guild the bot IS actually in
+      }
+    }
+    const firstCached = client.guilds.cache.first();
+    if (firstCached?.id) return firstCached.id;
+  }
+
+  // REST guild lookup fallback (also verifies bot is in configuredGuildId or picks its active server)
+  try {
+    const guildsRes = await fetch('https://discord.com/api/v10/users/@me/guilds', {
+      headers: { Authorization: `Bot ${botToken}` },
+    });
+    if (guildsRes.ok) {
+      const guilds = (await guildsRes.json().catch(() => [])) as Array<{ id?: string }>;
+      if (Array.isArray(guilds) && guilds.length > 0) {
+        if (configuredGuildId && guilds.some((g) => g?.id === configuredGuildId)) {
+          return configuredGuildId;
+        }
+        const firstId = guilds.find((g) => g?.id && /^\d{15,22}$/.test(g.id))?.id;
+        if (firstId) return firstId;
+      }
+    }
+  } catch {
+    // Fall back to env value below
+  }
+
+  return configuredGuildId;
+}
+
+function buildSafeTicketChannelName(trade: DiscordTicketTrade): string {
+  const safeUser =
+    (trade.robloxUsername || trade.discordUsername || 'player')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '')
+      .slice(0, 18) || 'player';
+  const shortSuffix = trade.id.slice(-4).toLowerCase().replace(/[^a-z0-9]/g, 'x');
+  const prefix = trade.type === 'deposit' ? 'depo' : 'withdraw';
+  return `${prefix}-${safeUser}-${shortSuffix}`;
+}
+
 async function createDepositTicketChannelViaRest(
   trade: DiscordTicketTrade,
   holderUsername: string,
@@ -1009,75 +1060,160 @@ async function createDepositTicketChannelViaRest(
         PermissionFlagsBits.ManageChannels |
         PermissionFlagsBits.ReadMessageHistory
     );
-    const permissionOverwrites: Array<{ id: string; type: 0 | 1; allow?: string; deny?: string }> = [
-      {
-        id: guildId,
-        type: 0,
-        deny: String(PermissionFlagsBits.ViewChannel),
-      },
-    ];
 
-    // Add bot user itself if resolvable via @me
-    const meRes = await fetch('https://discord.com/api/v10/users/@me', {
-      headers: { Authorization: `Bot ${botToken}` },
-    }).catch(() => null);
+    const overwriteMap = new Map<string, { id: string; type: 0 | 1; allow?: string; deny?: string }>();
+    overwriteMap.set(guildId, {
+      id: guildId,
+      type: 0,
+      deny: String(PermissionFlagsBits.ViewChannel),
+    });
+
+    // Fetch bot @me and guild info (ownerId + roles) so we never pass invalid role IDs
+    const [meRes, guildRes] = await Promise.all([
+      fetch('https://discord.com/api/v10/users/@me', {
+        headers: { Authorization: `Bot ${botToken}` },
+      }).catch(() => null),
+      fetch(`https://discord.com/api/v10/guilds/${guildId}`, {
+        headers: { Authorization: `Bot ${botToken}` },
+      }).catch(() => null),
+    ]);
+
+    let botUserId: string | null = null;
     if (meRes?.ok) {
       const me = (await meRes.json().catch(() => null)) as { id?: string } | null;
       if (me?.id) {
-        permissionOverwrites.push({ id: me.id, type: 1, allow: botAllow });
+        botUserId = me.id;
+        overwriteMap.set(me.id, { id: me.id, type: 1, allow: botAllow });
+      }
+    }
+
+    let guildOwnerId: string | null = null;
+    let validRoleIds = new Set<string>();
+    if (guildRes?.ok) {
+      const gData = (await guildRes.json().catch(() => null)) as {
+        owner_id?: string;
+        roles?: Array<{ id?: string }>;
+      } | null;
+      if (gData?.owner_id && /^\d{15,22}$/.test(gData.owner_id)) {
+        guildOwnerId = gData.owner_id;
+        overwriteMap.set(guildOwnerId, { id: guildOwnerId, type: 1, allow: viewSendReadAllow });
+      }
+      if (Array.isArray(gData?.roles)) {
+        for (const r of gData.roles) {
+          if (r?.id) validRoleIds.add(r.id);
+        }
       }
     }
 
     const ownerRoleId = getOwnerRoleIdFromEnv();
-    if (ownerRoleId) {
-      permissionOverwrites.push({ id: ownerRoleId, type: 0, allow: viewSendReadAllow });
+    const validOwnerRoleId =
+      ownerRoleId && (validRoleIds.size === 0 || validRoleIds.has(ownerRoleId)) ? ownerRoleId : null;
+    if (validOwnerRoleId) {
+      overwriteMap.set(validOwnerRoleId, { id: validOwnerRoleId, type: 0, allow: viewSendReadAllow });
     }
     for (const ownerId of getOwnerIdsFromEnv()) {
-      permissionOverwrites.push({ id: ownerId, type: 1, allow: viewSendReadAllow });
+      if (ownerId !== botUserId) {
+        overwriteMap.set(ownerId, { id: ownerId, type: 1, allow: viewSendReadAllow });
+      }
     }
-    if (!botSettings.ownerOnlyTickets && /^\d{15,22}$/.test(trade.discordId)) {
-      permissionOverwrites.push({ id: trade.discordId, type: 1, allow: viewSendReadAllow });
+    const allowPlayerView = trade.type === 'deposit' || !botSettings.ownerOnlyTickets;
+    if (allowPlayerView && /^\d{15,22}$/.test(trade.discordId) && trade.discordId !== botUserId) {
+      overwriteMap.set(trade.discordId, { id: trade.discordId, type: 1, allow: viewSendReadAllow });
     }
 
-    const safeUser =
-      (trade.robloxUsername || trade.discordUsername || 'player')
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]/g, '')
-        .slice(0, 18) || 'player';
-    const shortSuffix = trade.id.slice(-4).toLowerCase().replace(/[^a-z0-9]/g, 'x');
-    const prefix = trade.type === 'deposit' ? 'depo' : 'withdraw';
-    const channelName = `${prefix}-${safeUser}-${shortSuffix}`;
+    const channelName = buildSafeTicketChannelName(trade);
+    const topic = `99flip ${trade.type} ticket ${trade.id} | Roblox: @${trade.robloxUsername} | Discord: @${trade.discordUsername}`;
     const categoryId = getCategoryIdFromEnv();
 
-    const chRes = await fetch(`https://discord.com/api/v10/guilds/${guildId}/channels`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bot ${botToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
+    const minimalOverwriteMap = new Map<string, { id: string; type: 0 | 1; allow?: string; deny?: string }>();
+    minimalOverwriteMap.set(guildId, {
+      id: guildId,
+      type: 0,
+      deny: String(PermissionFlagsBits.ViewChannel),
+    });
+    if (botUserId) minimalOverwriteMap.set(botUserId, { id: botUserId, type: 1, allow: botAllow });
+    if (guildOwnerId) {
+      minimalOverwriteMap.set(guildOwnerId, { id: guildOwnerId, type: 1, allow: viewSendReadAllow });
+    }
+    if (allowPlayerView && /^\d{15,22}$/.test(trade.discordId) && trade.discordId !== botUserId) {
+      minimalOverwriteMap.set(trade.discordId, {
+        id: trade.discordId,
+        type: 1,
+        allow: viewSendReadAllow,
+      });
+    }
+
+    const attempts: Array<Record<string, unknown>> = [];
+    if (categoryId) {
+      attempts.push({
         name: channelName,
         type: ChannelType.GuildText,
-        ...(categoryId ? { parent_id: categoryId } : {}),
-        topic: `99flip ${trade.type} ticket ${trade.id} | Roblox: @${trade.robloxUsername} | Discord: @${trade.discordUsername}`,
-        permission_overwrites: permissionOverwrites,
-      }),
+        parent_id: categoryId,
+        topic,
+        permission_overwrites: Array.from(overwriteMap.values()),
+      });
+    }
+    attempts.push({
+      name: channelName,
+      type: ChannelType.GuildText,
+      topic,
+      permission_overwrites: Array.from(overwriteMap.values()),
+    });
+    attempts.push({
+      name: channelName,
+      type: ChannelType.GuildText,
+      topic,
+      permission_overwrites: Array.from(minimalOverwriteMap.values()),
+    });
+    // Final fallback: create without permission_overwrites if bot lacks Manage Roles
+    attempts.push({
+      name: channelName,
+      type: ChannelType.GuildText,
+      topic,
     });
 
-    if (!chRes.ok) {
-      const errTxt = await chRes.text().catch(() => '');
-      saveTradeTicket(trade);
-      return { error: `Discord REST channel create failed (${chRes.status}): ${errTxt.slice(0, 140)}` };
-    }
-    const channel = (await chRes.json()) as { id?: string };
-    if (!channel?.id) {
-      saveTradeTicket(trade);
-      return { error: 'Discord did not return a ticket channel ID.' };
+    let channel: { id?: string } | null = null;
+    let lastStatus = 0;
+    let lastErrTxt = '';
+
+    for (const bodyPayload of attempts) {
+      const chRes = await fetch(`https://discord.com/api/v10/guilds/${guildId}/channels`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bot ${botToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(bodyPayload),
+      });
+      if (chRes.ok) {
+        channel = (await chRes.json().catch(() => null)) as { id?: string } | null;
+        if (channel?.id) break;
+      } else {
+        lastStatus = chRes.status;
+        lastErrTxt = await chRes.text().catch(() => '');
+        // If token is completely invalid (401), don't retry
+        if (chRes.status === 401) break;
+      }
     }
 
-    const ownerPingParts: string[] = [];
-    if (ownerRoleId) ownerPingParts.push(`<@&${ownerRoleId}>`);
-    for (const oid of getOwnerIdsFromEnv()) ownerPingParts.push(`<@${oid}>`);
+    if (!channel?.id) {
+      saveTradeTicket(trade);
+      const hint =
+        lastStatus === 401
+          ? 'DISCORD_BOT_TOKEN was rejected by Discord (401). Update DISCORD_BOT_TOKEN in Render Environment Variables.'
+          : lastStatus === 403
+            ? 'Bot is missing Manage Channels / Manage Roles permission in your Discord server. Give the bot Administrator or Manage Channels + Manage Roles.'
+            : `Discord REST channel create failed (${lastStatus}): ${lastErrTxt.slice(0, 140)}`;
+      console.error('Discord ticket channel creation failed:', hint);
+      return { error: hint };
+    }
+
+    const pingSet = new Set<string>();
+    if (validOwnerRoleId) pingSet.add(`<@&${validOwnerRoleId}>`);
+    if (guildOwnerId) pingSet.add(`<@${guildOwnerId}>`);
+    for (const oid of getOwnerIdsFromEnv()) pingSet.add(`<@${oid}>`);
+    if (/^\d{15,22}$/.test(trade.discordId)) pingSet.add(`<@${trade.discordId}>`);
+    const pingHeader = Array.from(pingSet).join(' ');
 
     const msgRes = await fetch(`https://discord.com/api/v10/channels/${channel.id}/messages`, {
       method: 'POST',
@@ -1086,10 +1222,7 @@ async function createDepositTicketChannelViaRest(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        content:
-          ownerPingParts.length > 0
-            ? `${ownerPingParts.join(' ')} New **PS99 ${trade.type === 'deposit' ? 'Deposit' : 'Withdrawal'}** from **@${trade.robloxUsername}** (<@${trade.discordId}>)`
-            : `New **PS99 ${trade.type === 'deposit' ? 'Deposit' : 'Withdrawal'}** from **@${trade.robloxUsername}** (<@${trade.discordId}>)`,
+        content: `${pingHeader} New **PS99 ${trade.type === 'deposit' ? 'Deposit' : 'Withdrawal'}** ticket for **@${trade.robloxUsername}** (<@${trade.discordId}>)`.trim(),
         embeds: [buildTicketEmbed(trade, holderUsername).toJSON()],
         components: [buildTicketActionRow(trade).toJSON()],
       }),
@@ -1120,13 +1253,23 @@ export async function createDepositTicketChannel(
   holderUsername: string
 ): Promise<{ channelId?: string; messageId?: string; ticketUrl?: string; error?: string }> {
   const botToken = getCleanBotToken();
-  const guildId = getGuildIdFromEnv();
-  if (!botToken || !guildId) {
+  if (!botToken) {
     saveTradeTicket(trade);
     return {
-      error: !guildId
-        ? 'DISCORD_GUILD_ID is not set in Environment Variables yet.'
-        : 'DISCORD_BOT_TOKEN is not set in Environment Variables yet.',
+      error: 'DISCORD_BOT_TOKEN is not set in Environment Variables yet.',
+    };
+  }
+
+  if (!process.env['VERCEL']) {
+    await initDiscordBot();
+  }
+
+  const guildId = await resolveActiveTicketGuildId(botToken);
+  if (!guildId) {
+    saveTradeTicket(trade);
+    return {
+      error:
+        'Discord bot is not in a server yet (and DISCORD_GUILD_ID is not set). Invite the bot to your Discord server first.',
     };
   }
 
@@ -1134,9 +1277,7 @@ export async function createDepositTicketChannel(
     return createDepositTicketChannelViaRest(trade, holderUsername, botToken, guildId);
   }
 
-  await initDiscordBot();
   const client = globalBotRef.__ps99DiscordClient;
-
   if (!client?.isReady()) {
     return createDepositTicketChannelViaRest(trade, holderUsername, botToken, guildId);
   }
@@ -1144,21 +1285,20 @@ export async function createDepositTicketChannel(
   try {
     const guild = await client.guilds.fetch(guildId);
     if (!guild) {
-      saveTradeTicket(trade);
-      return { error: 'Discord bot is not inside the configured DISCORD_GUILD_ID server.' };
+      return createDepositTicketChannelViaRest(trade, holderUsername, botToken, guildId);
     }
 
     const botSettings = getBotSettings();
-    const permissionOverwrites: OverwriteResolvable[] = [
-      {
-        id: guild.id, // @everyone hidden
-        deny: [PermissionFlagsBits.ViewChannel],
-      },
-    ];
+    const overwriteMap = new Map<string, OverwriteResolvable>();
+    overwriteMap.set(guild.id, {
+      id: guild.id, // @everyone hidden
+      deny: [PermissionFlagsBits.ViewChannel],
+    });
 
-    if (client.user) {
-      permissionOverwrites.push({
-        id: client.user.id,
+    const botUserId = client.user?.id || null;
+    if (botUserId) {
+      overwriteMap.set(botUserId, {
+        id: botUserId,
         allow: [
           PermissionFlagsBits.ViewChannel,
           PermissionFlagsBits.SendMessages,
@@ -1169,10 +1309,25 @@ export async function createDepositTicketChannel(
       });
     }
 
+    if (guild.ownerId && guild.ownerId !== botUserId) {
+      overwriteMap.set(guild.ownerId, {
+        id: guild.ownerId,
+        allow: [
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.ReadMessageHistory,
+        ],
+      });
+    }
+
     const ownerRoleId = getOwnerRoleIdFromEnv();
-    if (ownerRoleId) {
-      permissionOverwrites.push({
-        id: ownerRoleId,
+    const validOwnerRole =
+      ownerRoleId && (guild.roles.cache.has(ownerRoleId) || (await guild.roles.fetch(ownerRoleId).catch(() => null)))
+        ? ownerRoleId
+        : null;
+    if (validOwnerRole) {
+      overwriteMap.set(validOwnerRole, {
+        id: validOwnerRole,
         allow: [
           PermissionFlagsBits.ViewChannel,
           PermissionFlagsBits.SendMessages,
@@ -1182,18 +1337,21 @@ export async function createDepositTicketChannel(
     }
 
     for (const ownerId of getOwnerIdsFromEnv()) {
-      permissionOverwrites.push({
-        id: ownerId,
-        allow: [
-          PermissionFlagsBits.ViewChannel,
-          PermissionFlagsBits.SendMessages,
-          PermissionFlagsBits.ReadMessageHistory,
-        ],
-      });
+      if (ownerId !== botUserId) {
+        overwriteMap.set(ownerId, {
+          id: ownerId,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory,
+          ],
+        });
+      }
     }
 
-    if (!botSettings.ownerOnlyTickets && /^\d{15,22}$/.test(trade.discordId)) {
-      permissionOverwrites.push({
+    const allowPlayerView = trade.type === 'deposit' || !botSettings.ownerOnlyTickets;
+    if (allowPlayerView && /^\d{15,22}$/.test(trade.discordId) && trade.discordId !== botUserId) {
+      overwriteMap.set(trade.discordId, {
         id: trade.discordId,
         allow: [
           PermissionFlagsBits.ViewChannel,
@@ -1203,32 +1361,69 @@ export async function createDepositTicketChannel(
       });
     }
 
-    const safeUser = (trade.robloxUsername || trade.discordUsername || 'player')
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '')
-      .slice(0, 18) || 'player';
-    const shortSuffix = trade.id.slice(-4).toLowerCase().replace(/[^a-z0-9]/g, 'x');
-    const prefix = trade.type === 'deposit' ? 'depo' : 'withdraw';
-    const channelName = `${prefix}-${safeUser}-${shortSuffix}`;
+    const channelName = buildSafeTicketChannelName(trade);
+    const topic = `99flip ${trade.type} ticket ${trade.id} | Roblox: @${trade.robloxUsername} | Discord: @${trade.discordUsername}`;
+    const rawCategoryId = getCategoryIdFromEnv();
+    let validCategoryId: string | undefined;
+    if (rawCategoryId) {
+      const cat =
+        guild.channels.cache.get(rawCategoryId) ||
+        (await guild.channels.fetch(rawCategoryId).catch(() => null));
+      if (cat && cat.type === ChannelType.GuildCategory) {
+        validCategoryId = cat.id;
+      }
+    }
 
-    const categoryId = getCategoryIdFromEnv();
-    const channel = (await guild.channels.create({
-      name: channelName,
-      type: ChannelType.GuildText,
-      parent: categoryId || undefined,
-      topic: `99flip ${trade.type} ticket ${trade.id} | Roblox: @${trade.robloxUsername} | Discord: @${trade.discordUsername}`,
-      permissionOverwrites,
-    })) as TextChannel;
+    const fullOverwrites = Array.from(overwriteMap.values());
+    let channel: TextChannel | null = null;
 
-    const ownerPingParts: string[] = [];
-    if (ownerRoleId) ownerPingParts.push(`<@&${ownerRoleId}>`);
-    for (const oid of getOwnerIdsFromEnv()) ownerPingParts.push(`<@${oid}>`);
+    // Tier 1: Private channel in category
+    if (validCategoryId) {
+      try {
+        channel = (await guild.channels.create({
+          name: channelName,
+          type: ChannelType.GuildText,
+          parent: validCategoryId,
+          topic,
+          permissionOverwrites: fullOverwrites,
+        })) as TextChannel;
+      } catch (tier1Err) {
+        console.warn('Ticket Tier 1 (category) failed, falling back to root:', tier1Err);
+      }
+    }
+
+    // Tier 2: Private channel at server root
+    if (!channel) {
+      try {
+        channel = (await guild.channels.create({
+          name: channelName,
+          type: ChannelType.GuildText,
+          topic,
+          permissionOverwrites: fullOverwrites,
+        })) as TextChannel;
+      } catch (tier2Err) {
+        console.warn('Ticket Tier 2 (root private) failed, falling back to basic channel:', tier2Err);
+      }
+    }
+
+    // Tier 3: Basic channel without overwrites (works even if bot lacks Manage Roles)
+    if (!channel) {
+      channel = (await guild.channels.create({
+        name: channelName,
+        type: ChannelType.GuildText,
+        topic,
+      })) as TextChannel;
+    }
+
+    const pingSet = new Set<string>();
+    if (validOwnerRole) pingSet.add(`<@&${validOwnerRole}>`);
+    if (guild.ownerId) pingSet.add(`<@${guild.ownerId}>`);
+    for (const oid of getOwnerIdsFromEnv()) pingSet.add(`<@${oid}>`);
+    if (/^\d{15,22}$/.test(trade.discordId)) pingSet.add(`<@${trade.discordId}>`);
+    const pingHeader = Array.from(pingSet).join(' ');
 
     const msg = await channel.send({
-      content:
-        ownerPingParts.length > 0
-          ? `${ownerPingParts.join(' ')} New **PS99 ${trade.type === 'deposit' ? 'Deposit' : 'Withdrawal'}** from **@${trade.robloxUsername}** (<@${trade.discordId}>)`
-          : `New **PS99 ${trade.type === 'deposit' ? 'Deposit' : 'Withdrawal'}** from **@${trade.robloxUsername}** (<@${trade.discordId}>)`,
+      content: `${pingHeader} New **PS99 ${trade.type === 'deposit' ? 'Deposit' : 'Withdrawal'}** ticket for **@${trade.robloxUsername}** (<@${trade.discordId}>)`.trim(),
       embeds: [buildTicketEmbed(trade, holderUsername)],
       components: [buildTicketActionRow(trade)],
     });
@@ -1245,11 +1440,8 @@ export async function createDepositTicketChannel(
       ticketUrl,
     };
   } catch (err) {
-    console.error('Failed to create Discord ticket channel:', err);
-    saveTradeTicket(trade);
-    return {
-      error: err instanceof Error ? err.message : 'Failed to create Discord ticket channel.',
-    };
+    console.error('Gateway ticket creation failed, retrying via Discord REST:', err);
+    return createDepositTicketChannelViaRest(trade, holderUsername, botToken, guildId);
   }
 }
 

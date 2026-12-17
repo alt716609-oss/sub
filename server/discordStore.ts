@@ -455,7 +455,7 @@ function createDefaultStore(): DiscordStoreData {
     transactionsByRobloxId: {},
     transactionsByUid: {},
     botSettings: {
-      ownerOnlyTickets: true,
+      ownerOnlyTickets: false,
     },
     rooms: [],
     coinflips: [],
@@ -495,7 +495,7 @@ function normalizeStoreData(parsed: Partial<DiscordStoreData>): DiscordStoreData
     transactionsByRobloxId: parsed.transactionsByRobloxId || {},
     transactionsByUid: parsed.transactionsByUid || {},
     botSettings: {
-      ownerOnlyTickets: parsed.botSettings?.ownerOnlyTickets !== false,
+      ownerOnlyTickets: parsed.botSettings?.ownerOnlyTickets === true,
     },
     rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
     coinflips: Array.isArray(parsed.coinflips) ? parsed.coinflips : [],
