@@ -17,6 +17,7 @@ import {
   findStoredUserByUid,
   flushStoreToRemote,
   getArenaSnapshot,
+  getAuthorizedOAuthMemberVaultStats,
   getDiscordProfile,
   getLeaderboardServer,
   getRobloxProfile,
@@ -30,6 +31,7 @@ import {
   finalizeJackpotRoundServer,
   linkDiscordAndRobloxAccount,
   listAllStoredUsers,
+  listAuthorizedOAuthMemberBackups,
   listDiscordTransactions,
   listPublicTipRecipients,
   listRobloxTransactions,
@@ -37,13 +39,16 @@ import {
   listUserTipHistory,
   MIN_TIP_GEMS,
   modifyStoredUserInventory,
+  recordServerBackupSnapshot,
   redeemPromoCodeServer,
   restoreOwnerDirectoryFromBackupIfWiped,
   restoreUserFromBackupIfWiped,
+  saveAuthorizedOAuthMemberBackup,
   saveStoredPendingProofClaim,
   saveStoredRainState,
   saveTradeTicket,
   sendGemTipServer,
+  updateAuthorizedOAuthMemberTokens,
   updateStoredUserFields,
   upsertDiscordProfile,
   upsertRobloxProfile,
@@ -54,6 +59,7 @@ import {
   verifySignedOwnerDirectoryBackupToken,
   verifySignedUserBackupToken,
 } from './backupTokens.ts';
+import { decryptVaultSecret, encryptVaultSecret } from './memberVaultCrypto.ts';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ps99flip-store-test-'));
 
@@ -815,6 +821,85 @@ describe('server/discordStore unified identity, progress persistence, and arena 
       delete process.env['OAUTH_STATE_SECRET'];
     }
   });
+
+  it('encrypts OAuth member backup tokens at rest, supports token rotation, and strips tokens from JSON exports', () => {
+    process.env['OAUTH_STATE_SECRET'] = 'test-member-vault-encryption-secret';
+    try {
+      // 1. Direct AES-256-GCM encryption & tamper rejection
+      const cipher1 = encryptVaultSecret('discord_access_secret_token_123');
+      const cipher2 = encryptVaultSecret('discord_access_secret_token_123');
+      assert.ok(cipher1.startsWith('encv1:'));
+      assert.notEqual(cipher1, cipher2); // unique random IV each time
+      assert.equal(decryptVaultSecret(cipher1), 'discord_access_secret_token_123');
+      assert.equal(decryptVaultSecret(`${cipher1}tampered`), null);
+      assert.equal(decryptVaultSecret('plaintext-not-encrypted'), null);
+
+      // 2. Save OAuth-verified member into persistent backup vault
+      const stored = saveAuthorizedOAuthMemberBackup({
+        discordId: '555666777888999000',
+        discordUsername: 'loyal_member',
+        discordDisplayName: 'Loyal Member',
+        accessToken: 'at_initial_token',
+        refreshToken: 'rt_initial_token',
+        expiresInSeconds: 604_800,
+        scope: 'identify email guilds guilds.join',
+        sourceGuildId: '111222333444555666',
+      });
+      assert.ok(stored);
+      assert.ok(stored!.encryptedAccessToken.startsWith('encv1:'));
+      assert.equal(stored!.encryptedAccessToken.includes('at_initial_token'), false);
+      assert.equal(stored!.encryptedRefreshToken?.includes('rt_initial_token'), false);
+
+      recordServerBackupSnapshot({
+        guildId: '111222333444555666',
+        guildName: '99flip Official',
+        memberCount: 142,
+        savedAuthorizedCount: 1,
+        savedByDiscordId: '101010101010101010',
+        savedByUsername: 'littlechimp_og',
+        savedAtMs: Date.now(),
+      });
+
+      // 3. Reload from disk and verify decrypted tokens & stats survive restart
+      resetStoreMemoryOnly();
+      const stats = getAuthorizedOAuthMemberVaultStats();
+      assert.equal(stats.totalSaved, 1);
+      assert.equal(stats.activeCount, 1);
+      assert.equal(stats.withRefreshTokenCount, 1);
+      assert.equal(stats.lastSnapshot?.guildName, '99flip Official');
+
+      const members = listAuthorizedOAuthMemberBackups();
+      assert.equal(members.length, 1);
+      assert.equal(members[0].accessToken, 'at_initial_token');
+      assert.equal(members[0].refreshToken, 'rt_initial_token');
+
+      // 4. Token rotation during restore updates both access & refresh tokens
+      updateAuthorizedOAuthMemberTokens('555666777888999000', {
+        accessToken: 'at_rotated_token',
+        refreshToken: 'rt_rotated_token',
+        expiresInSeconds: 604_800,
+        lastRestoreStatus: 'added',
+      });
+      const afterRotate = listAuthorizedOAuthMemberBackups();
+      assert.equal(afterRotate[0].accessToken, 'at_rotated_token');
+      assert.equal(afterRotate[0].refreshToken, 'rt_rotated_token');
+      assert.equal(afterRotate[0].lastRestoreStatus, 'added');
+
+      // 5. Public/Owner JSON store export MUST NEVER contain OAuth member tokens
+      const exported = exportFullStoreBackup() as Record<string, unknown>;
+      assert.equal(
+        Object.keys((exported.savedOAuthMembersByDiscordId as Record<string, unknown>) || {}).length,
+        0
+      );
+      const serializedExport = JSON.stringify(exported);
+      assert.equal(serializedExport.includes('at_rotated_token'), false);
+      assert.equal(serializedExport.includes('rt_rotated_token'), false);
+      assert.equal(serializedExport.includes('encv1:'), false);
+    } finally {
+      delete process.env['OAUTH_STATE_SECRET'];
+    }
+  });
 });
+
 
 

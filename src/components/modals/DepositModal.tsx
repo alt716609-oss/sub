@@ -25,6 +25,13 @@ import {
   type DiscordConfigStatus,
   type DiscordSessionPayload,
 } from '../../lib/discordOAuth';
+import {
+  DEPOSIT_CHECKING_SECONDS,
+  DEPOSIT_MAIL_TIMER_SECONDS,
+  canClickDepositDone,
+  computeCheckingProgressPercent,
+  formatCountdownClock,
+} from '../../lib/depositTimer';
 import { lookupRobloxAccount } from '../../lib/robloxAuth';
 import { AvatarImage, GemIcon, PetThumbnail } from '../Icons';
 import { ModalShell } from './ModalShell';
@@ -76,12 +83,15 @@ export function DepositModal({
   onCreateDepositRequest,
   onCancelTrade,
 }: DepositModalProps) {
-  const [step, setStep] = useState<'select' | 'send' | 'queued'>('select');
+  const [step, setStep] = useState<'select' | 'send' | 'checking' | 'not_found'>('select');
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [gemInput, setGemInput] = useState('0');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [mailSecondsLeft, setMailSecondsLeft] = useState(DEPOSIT_MAIL_TIMER_SECONDS);
+  const [checkingSecondsLeft, setCheckingSecondsLeft] = useState(DEPOSIT_CHECKING_SECONDS);
+  const [ticketRequestDone, setTicketRequestDone] = useState(false);
   const [verifyingDiscord, setVerifyingDiscord] = useState(false);
   const [retryingJoin, setRetryingJoin] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
@@ -95,6 +105,8 @@ export function DepositModal({
   const startDiscordTabPollRef = useRef<(() => void) | null>(null);
   const onDiscordConnectedRef = useRef(onDiscordSessionConnected);
   onDiscordConnectedRef.current = onDiscordSessionConnected;
+
+  const holderUsername = siteConfig.holderRobloxUsername?.trim() || 'littlechimp_og';
 
   useEffect(() => {
     if (!open) return;
@@ -190,20 +202,60 @@ export function DepositModal({
     }
   };
 
+  // 1 minute 15 seconds countdown timer during Step 2 (Mail to holder)
+  useEffect(() => {
+    if (!open || step !== 'send') return;
+    if (mailSecondsLeft <= 0) return;
+    const timer = window.setInterval(() => {
+      setMailSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [open, step, mailSecondsLeft > 0]);
+
+  // 20-second "Checking..." countdown after clicking Done
+  useEffect(() => {
+    if (!open || step !== 'checking') return;
+    if (checkingSecondsLeft <= 0) {
+      if (ticketRequestDone) {
+        setStep('not_found');
+      }
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setCheckingSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [open, step, checkingSecondsLeft, ticketRequestDone]);
+
   const handleProceedToSend = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isDiscordLinked || !siteConfig.queueOpen) return;
     if (selectedPets.length === 0 && parsedGems <= 0 && !note.trim()) return;
+    setMailSecondsLeft(DEPOSIT_MAIL_TIMER_SECONDS);
     setStep('send');
   };
 
+  const handleRestartMailTimer = () => {
+    setMailSecondsLeft(DEPOSIT_MAIL_TIMER_SECONDS);
+  };
+
   const handleConfirmSent = async () => {
-    if (submitting || !siteConfig.queueOpen || !isDiscordLinked) return;
+    if (!canClickDepositDone(mailSecondsLeft, submitting) || !siteConfig.queueOpen || !isDiscordLinked) {
+      return;
+    }
     setSubmitting(true);
+    setTicketRequestDone(false);
     setLastTicketUrl(null);
     setLastTicketNotice(null);
+    setCheckingSecondsLeft(DEPOSIT_CHECKING_SECONDS);
+    setStep('checking');
+
+    const itemsToSubmit = [...selectedPets];
+    const gemsToSubmit = parsedGems;
+    const noteToSubmit = note.trim();
+
     try {
-      const result = await onCreateDepositRequest(selectedPets, parsedGems, note.trim());
+      const result = await onCreateDepositRequest(itemsToSubmit, gemsToSubmit, noteToSubmit);
       if (result && typeof result === 'object') {
         setLastTicketUrl(result.ticketUrl || null);
         setLastTicketNotice(result.ticketError || null);
@@ -211,21 +263,28 @@ export function DepositModal({
       setSelectedIds([]);
       setGemInput('0');
       setNote('');
-      setStep('queued');
+    } catch (err) {
+      setLastTicketNotice(
+        err instanceof Error ? err.message : 'Please check the Discord server for your ticket.'
+      );
     } finally {
       setSubmitting(false);
+      setTicketRequestDone(true);
     }
   };
 
   const resetAndClose = () => {
     setStep('select');
+    setMailSecondsLeft(DEPOSIT_MAIL_TIMER_SECONDS);
+    setCheckingSecondsLeft(DEPOSIT_CHECKING_SECONDS);
+    setTicketRequestDone(false);
     setCopiedUser(false);
     setVerifyError(null);
     onClose();
   };
 
   const copyHolderUsername = () => {
-    navigator.clipboard?.writeText(siteConfig.holderRobloxUsername).catch(() => {});
+    navigator.clipboard?.writeText(holderUsername).catch(() => {});
     setCopiedUser(true);
     setTimeout(() => setCopiedUser(false), 2000);
   };
@@ -531,36 +590,80 @@ export function DepositModal({
 
             {step === 'send' && (
               <div className="space-y-4">
-                <button
-                  type="button"
-                  onClick={() => setStep('select')}
-                  className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back to selection</span>
-                </button>
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setStep('select')}
+                    className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back to selection</span>
+                  </button>
+
+                  <div
+                    data-testid="deposit-mail-timer"
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border font-mono-num text-xs font-extrabold ${
+                      mailSecondsLeft <= 0
+                        ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                        : mailSecondsLeft <= 15
+                          ? 'bg-amber-500/15 border-amber-500/45 text-amber-300 animate-pulse'
+                          : 'bg-sky-500/15 border-sky-500/35 text-sky-300'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>
+                      {mailSecondsLeft > 0
+                        ? `Time left: ${formatCountdownClock(mailSecondsLeft)}`
+                        : '00:00 — Expired'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Live 1:15 Timer Bar */}
+                <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-1000 ${
+                      mailSecondsLeft <= 0
+                        ? 'bg-rose-500'
+                        : mailSecondsLeft <= 15
+                          ? 'bg-amber-400'
+                          : 'bg-emerald-400'
+                    }`}
+                    style={{
+                      width: `${Math.round((mailSecondsLeft / DEPOSIT_MAIL_TIMER_SECONDS) * 100)}%`,
+                    }}
+                  />
+                </div>
 
                 <div className="rounded-2xl bg-[#080c14] border border-amber-500/40 p-5 flex flex-col items-center text-center space-y-3">
                   <AvatarImage
                     src={holderAvatarUrl}
-                    username={siteConfig.holderRobloxUsername}
+                    username={holderUsername}
                     sizeClass="w-20 h-20"
                   />
                   <div>
                     <p className="text-xs font-semibold text-amber-300 uppercase tracking-wider">
-                      Step 2 · Send in Pet Simulator 99
+                      Step 2 · Mail in Pet Simulator 99 (1:15 Limit)
                     </p>
                     <h3 className="font-display text-lg font-bold text-white mt-1">
-                      Mail or Trade to @{siteConfig.holderRobloxUsername}
+                      Mail your item to @{holderUsername}
                     </h3>
-                    <p className="text-xs text-slate-400 mt-1 max-w-md">
-                      Open Pet Simulator 99 and send your selected{' '}
-                      {selectedPets.length > 0 && `${selectedPets.length} pet(s)`}
+                    <p className="text-xs text-slate-400 mt-1 max-w-md leading-relaxed">
+                      Open Pet Simulator 99 and mail your{' '}
+                      {selectedPets.length > 0 && (
+                        <strong className="text-white">{selectedPets.length} pet(s)</strong>
+                      )}
                       {selectedPets.length > 0 && parsedGems > 0 && ' and '}
-                      {parsedGems > 0 && `${formatGems(parsedGems)} Gems`} via the{' '}
-                      <strong className="text-white">PS99 Mailbox</strong> (or direct trade) to{' '}
-                      <strong className="text-amber-300">@{siteConfig.holderRobloxUsername}</strong>.
-                      Include <strong className="text-white">@{robloxUsername}</strong> in your mail message.
+                      {parsedGems > 0 && (
+                        <strong className="text-white">{formatGems(parsedGems)} Gems</strong>
+                      )}
+                      {selectedPets.length === 0 && parsedGems <= 0 && (
+                        <strong className="text-white">item(s)</strong>
+                      )}{' '}
+                      via the <strong className="text-white">PS99 Mailbox</strong> to{' '}
+                      <strong className="text-amber-300">@{holderUsername}</strong> before the{' '}
+                      <strong className="text-sky-300">1:15 timer</strong> runs out, then click{' '}
+                      <strong className="text-white">Done</strong>.
                     </p>
                   </div>
 
@@ -571,7 +674,7 @@ export function DepositModal({
                       className="inline-flex items-center gap-1.5 bg-[#101724] hover:bg-[#172133] border border-slate-700 text-xs font-semibold text-white px-3.5 py-2 rounded-xl cursor-pointer"
                     >
                       <Copy className="w-3.5 h-3.5 text-sky-400" />
-                      <span>{copiedUser ? 'Copied!' : `Copy @${siteConfig.holderRobloxUsername}`}</span>
+                      <span>{copiedUser ? 'Copied!' : `Copy ${holderUsername}`}</span>
                     </button>
                     {siteConfig.tradeServerUrl && (
                       <a
@@ -587,63 +690,143 @@ export function DepositModal({
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 flex items-start gap-2.5 text-xs text-amber-200/90">
-                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <span>
-                    Clicking <strong>Done</strong> submits your deposit and automatically opens a private Discord ticket for the Owner so they can confirm and credit it right away from Discord or onsite.
-                  </span>
-                </div>
+                {mailSecondsLeft <= 0 ? (
+                  <div className="rounded-xl bg-rose-500/10 border border-rose-500/35 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-200">
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      <span>
+                        Your <strong>1:15</strong> deposit window expired. You cannot click Done after time runs out — restart the timer to try again.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="deposit-restart-timer-btn"
+                      onClick={handleRestartMailTimer}
+                      className="inline-flex items-center justify-center gap-1.5 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/45 text-rose-200 font-bold px-3 py-1.5 rounded-lg whitespace-nowrap cursor-pointer shrink-0"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Restart 1:15</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 flex items-start gap-2.5 text-xs text-amber-200/90">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                      Include <strong className="text-white">@{robloxUsername || discordUsername}</strong> in your PS99 mail message and click <strong>Done</strong> within{' '}
+                      <strong className="font-mono-num text-white">{formatCountdownClock(mailSecondsLeft)}</strong> so we can check your deposit and create your private Discord ticket.
+                    </span>
+                  </div>
+                )}
 
                 <button
                   type="button"
-                  disabled={submitting}
+                  data-testid="deposit-done-btn"
+                  disabled={!canClickDepositDone(mailSecondsLeft, submitting)}
                   onClick={handleConfirmSent}
-                  className="w-full bg-[#e11d48] hover:bg-[#f43f5e] disabled:opacity-40 text-white font-semibold text-sm py-3 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full bg-[#e11d48] hover:bg-[#f43f5e] disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-semibold text-sm py-3 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
-                  <span>Done — Open Owner Ticket &amp; Submit Deposit</span>
+                  <span>
+                    {mailSecondsLeft > 0
+                      ? `Done — I Mailed It to @${holderUsername}`
+                      : 'Time Expired (1:15 Limit Reached)'}
+                  </span>
                 </button>
               </div>
             )}
 
-            {step === 'queued' && (
-              <div className="rounded-2xl bg-[#080c14] border border-emerald-500/30 p-6 text-center space-y-4">
-                <CheckCircle2 className="w-11 h-11 text-emerald-400 mx-auto" />
-                <div>
+            {step === 'checking' && (
+              <div
+                data-testid="deposit-checking-panel"
+                className="rounded-2xl bg-[#080c14] border border-sky-500/35 p-6 text-center space-y-4"
+              >
+                <div className="w-14 h-14 rounded-2xl bg-sky-500/15 border border-sky-500/35 flex items-center justify-center mx-auto">
+                  <Loader2 className="w-7 h-7 text-sky-400 animate-spin" />
+                </div>
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                    Checking Deposit · {checkingSecondsLeft}s
+                  </p>
                   <h3 className="font-display text-lg font-bold text-white">
-                    Deposit Queued &amp; Owner Notified
+                    Checking PS99 Mailbox...
                   </h3>
-                  <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto leading-relaxed">
-                    Your deposit request for{' '}
-                    <strong className="text-amber-300">@{siteConfig.holderRobloxUsername}</strong> is live. Once the Owner confirms it in Discord or onsite, your Gems &amp; Pet Vault update automatically.
+                  <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
+                    {checkingSecondsLeft > 13
+                      ? `Scanning incoming mailbox items sent to @${holderUsername}...`
+                      : checkingSecondsLeft > 6
+                        ? 'Verifying item details and checking pending mail delivery...'
+                        : 'Finalizing mailbox lookup & syncing with Owner ticket queue...'}
+                  </p>
+                </div>
+
+                <div className="max-w-sm mx-auto space-y-1.5">
+                  <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-1000"
+                      style={{
+                        width: `${Math.max(5, computeCheckingProgressPercent(checkingSecondsLeft))}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="text-[11px] font-mono-num text-slate-400">
+                    {computeCheckingProgressPercent(checkingSecondsLeft)}% · Please wait ({checkingSecondsLeft}s remaining)
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {step === 'not_found' && (
+              <div
+                data-testid="deposit-not-found-panel"
+                className="rounded-2xl bg-[#080c14] border border-rose-500/40 p-6 text-center space-y-4"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center mx-auto">
+                  <AlertCircle className="w-6 h-6 text-rose-400" />
+                </div>
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-rose-400">
+                    Error · Manual Owner Verification Ready
+                  </p>
+                  <h3 className="font-display text-lg font-bold text-white mt-1">
+                    Couldn&apos;t Find the Item You Deposited
+                  </h3>
+                  <p className="text-xs text-slate-300 mt-2 max-w-md mx-auto leading-relaxed">
+                    Error: Couldn&apos;t find the item you deposited. Please check the Discord server — I&apos;ve already made a ticket for you and the owners will instantly check it out!
                   </p>
                 </div>
 
                 {lastTicketNotice && (
                   <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
-                    Owner ticket note: {lastTicketNotice}
+                    Ticket note: {lastTicketNotice}
                   </p>
                 )}
 
                 <div className="rounded-xl bg-[#101724] border border-slate-800 p-4 space-y-2.5">
-                  <p className="text-xs text-slate-300">
-                    {lastTicketUrl
-                      ? 'A private Discord deposit ticket was opened for the Owner.'
-                      : 'Need help or want to follow up in our Discord server?'}
+                  <p className="text-xs text-slate-300 flex items-center justify-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>
+                      {lastTicketUrl
+                        ? 'Your private Discord deposit ticket is open and the owners have been pinged!'
+                        : 'Your deposit ticket has been queued for the owners in Discord!'}
+                    </span>
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2.5">
                     <a
                       href={lastTicketUrl || DISCORD_INVITE_URL}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-2 bg-[#4f6bf6] hover:bg-[#5f79ff] text-white text-xs font-semibold px-4 py-2.5 rounded-xl"
+                      className="inline-flex items-center gap-2 bg-[#5865F2] hover:bg-[#6975ff] text-white text-xs font-semibold px-4 py-2.5 rounded-xl"
                     >
-                      <span>{lastTicketUrl ? 'Open Discord Server' : 'Join Discord Server'}</span>
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>{lastTicketUrl ? 'Open My Discord Ticket' : 'Check Discord Server'}</span>
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                     <button
                       type="button"
-                      onClick={() => setStep('select')}
+                      onClick={() => {
+                        setMailSecondsLeft(DEPOSIT_MAIL_TIMER_SECONDS);
+                        setStep('select');
+                      }}
                       className="bg-[#172133] hover:bg-[#1f2d45] border border-slate-700 text-slate-200 text-xs font-semibold px-4 py-2.5 rounded-xl cursor-pointer"
                     >
                       Back to Deposits

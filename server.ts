@@ -94,6 +94,7 @@ import {
   MIN_TIP_GEMS,
   MAX_TIP_GEMS,
   sanitizeStoredPet,
+  saveAuthorizedOAuthMemberBackup,
   saveStoredRainState,
   saveTradeTicket,
   takeTaxToOwnerServer,
@@ -1670,6 +1671,8 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
     const tokenData = (await tokenResp.json()) as {
       access_token?: string;
       refresh_token?: string;
+      expires_in?: number;
+      scope?: string;
       error_description?: string;
       error?: string;
     };
@@ -1744,6 +1747,19 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
             verificationMethod: activeRobloxSession!.verificationMethod,
           }
         : {}),
+    });
+
+    // Save encrypted guilds.join OAuth2 authorization so Owner bot commands (/backup-save, /backup-restore) can restore verified members
+    saveAuthorizedOAuthMemberBackup({
+      discordId: rawUser.id,
+      discordUsername: discordIdentity.username,
+      discordDisplayName: discordIdentity.globalName,
+      avatarUrl: discordIdentity.avatarUrl,
+      accessToken: tokenData.access_token,
+      refreshToken: tokenData.refresh_token,
+      expiresInSeconds: tokenData.expires_in,
+      scope: tokenData.scope,
+      sourceGuildId: readCleanEnv('DISCORD_GUILD_ID') || undefined,
     });
 
     const sessionPayload = {

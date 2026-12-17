@@ -7,15 +7,24 @@ import {
   EmbedBuilder,
   GatewayIntentBits,
   PermissionFlagsBits,
+  SlashCommandBuilder,
   type ButtonInteraction,
+  type ChatInputCommandInteraction,
   type OverwriteResolvable,
   type TextChannel,
 } from 'discord.js';
 import {
   applyTradeStatusChange,
+  ensureStoreHydrated,
+  flushStoreToRemote,
+  getAuthorizedOAuthMemberVaultStats,
   getBotSettings,
+  getStorageDiagnostics,
   getTradeTicket,
+  listAuthorizedOAuthMemberBackups,
+  recordServerBackupSnapshot,
   saveTradeTicket,
+  updateAuthorizedOAuthMemberTokens,
   type DiscordTicketTrade,
 } from './discordStore.ts';
 
@@ -23,6 +32,7 @@ const globalBotRef = globalThis as typeof globalThis & {
   __ps99DiscordClient?: Client;
   __ps99DiscordBooting?: Promise<void> | null;
   __ps99DiscordError?: string | null;
+  __ps99RestoreInProgress?: boolean;
 };
 
 function formatCompactGems(val: number): string {
@@ -162,9 +172,15 @@ function buildTicketActionRow(trade: DiscordTicketTrade): ActionRowBuilder<Butto
   return row;
 }
 
-function isInteractionOwner(interaction: ButtonInteraction): boolean {
+function isInteractionOwner(
+  interaction: ButtonInteraction | ChatInputCommandInteraction
+): boolean {
   const ownerIds = getOwnerIdsFromEnv();
   if (ownerIds.includes(interaction.user.id)) return true;
+
+  if (interaction.guild?.ownerId && interaction.guild.ownerId === interaction.user.id) {
+    return true;
+  }
 
   if (interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) return true;
   if (interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return true;
@@ -177,6 +193,523 @@ function isInteractionOwner(interaction: ButtonInteraction): boolean {
   }
 
   return false;
+}
+
+function getAppPublicUrl(): string {
+  const raw = readCleanEnv('APP_URL') || readCleanEnv('RENDER_EXTERNAL_URL');
+  if (raw && /^https?:\/\//i.test(raw)) {
+    return raw.replace(/\/+$/, '');
+  }
+  return 'https://nine9flip.onrender.com';
+}
+
+function buildSlashCommandDefinitions() {
+  return [
+    new SlashCommandBuilder()
+      .setName('backup-save')
+      .setDescription('Owner only: Snapshot and save all verified members into persistent backup storage')
+      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+    new SlashCommandBuilder()
+      .setName('backup-status')
+      .setDescription('Owner only: Check how many verified members are saved and ready to restore')
+      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+    new SlashCommandBuilder()
+      .setName('backup-restore')
+      .setDescription('Owner only: Move/restore all saved verified members into this or another server')
+      .addStringOption((opt) =>
+        opt
+          .setName('server_id')
+          .setDescription('Target Discord Server ID (leave blank to restore into THIS server)')
+          .setRequired(false)
+      )
+      .addIntegerOption((opt) =>
+        opt
+          .setName('limit')
+          .setDescription('Optional maximum number of members to move in this run (1–5000)')
+          .setMinValue(1)
+          .setMaxValue(5000)
+          .setRequired(false)
+      )
+      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+    new SlashCommandBuilder()
+      .setName('verify-panel')
+      .setDescription('Owner only: Post a 99flip Verify button so server members get saved into your backup vault')
+      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  ].map((cmd) => cmd.toJSON());
+}
+
+async function registerBotSlashCommands(client: Client): Promise<void> {
+  if (!client.application) return;
+  const payload = buildSlashCommandDefinitions();
+  try {
+    await client.application.commands.set(payload);
+  } catch (err) {
+    console.warn('Global slash command sync warning:', err instanceof Error ? err.message : err);
+  }
+
+  // Also sync directly to every guild the bot is currently in so commands appear instantly
+  for (const guild of client.guilds.cache.values()) {
+    try {
+      await guild.commands.set(payload);
+    } catch (err) {
+      console.warn(
+        `Guild slash command sync warning (${guild.id}):`,
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function refreshDiscordOAuthToken(refreshToken: string): Promise<{
+  ok: true;
+  accessToken: string;
+  refreshToken?: string;
+  expiresInSeconds: number;
+} | {
+  ok: false;
+  revoked: boolean;
+  error: string;
+}> {
+  const clientId = readCleanEnv('DISCORD_CLIENT_ID');
+  const clientSecret = readCleanEnv('DISCORD_CLIENT_SECRET');
+  if (!clientId || !clientSecret) {
+    return { ok: false, revoked: false, error: 'DISCORD_CLIENT_ID or DISCORD_CLIENT_SECRET missing.' };
+  }
+
+  try {
+    const res = await fetch('https://discord.com/api/v10/oauth2/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+      }),
+    });
+
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      const revoked = res.status === 400 || res.status === 401 || /invalid_grant/i.test(txt);
+      return {
+        ok: false,
+        revoked,
+        error: `Refresh failed (${res.status}): ${txt.slice(0, 120)}`,
+      };
+    }
+
+    const data = (await res.json()) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    };
+    if (!data?.access_token) {
+      return { ok: false, revoked: true, error: 'Discord did not return an access_token.' };
+    }
+
+    return {
+      ok: true,
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+      expiresInSeconds: Number(data.expires_in) || 604_800,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      revoked: false,
+      error: err instanceof Error ? err.message : 'Network error refreshing OAuth token.',
+    };
+  }
+}
+
+async function addMemberToTargetGuild(
+  targetGuildId: string,
+  discordUserId: string,
+  userAccessToken: string,
+  botToken: string,
+  retryCount = 0
+): Promise<{ status: 'added' | 'already_member' | 'unauthorized' | 'failed'; error?: string }> {
+  try {
+    const res = await fetch(
+      `https://discord.com/api/v10/guilds/${targetGuildId}/members/${discordUserId}`,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bot ${botToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          access_token: userAccessToken,
+        }),
+      }
+    );
+
+    if (res.status === 201) return { status: 'added' };
+    if (res.status === 204) return { status: 'already_member' };
+
+    if (res.status === 429 && retryCount < 2) {
+      const retryBody = (await res.json().catch(() => null)) as { retry_after?: number } | null;
+      const retryHeader = Number(res.headers.get('retry-after') || 0);
+      const waitSec = Math.min(15, Math.max(1, Number(retryBody?.retry_after || retryHeader || 2)));
+      await sleepMs(Math.ceil(waitSec * 1000) + 250);
+      return addMemberToTargetGuild(
+        targetGuildId,
+        discordUserId,
+        userAccessToken,
+        botToken,
+        retryCount + 1
+      );
+    }
+
+    const errText = await res.text().catch(() => '');
+    if (res.status === 401 || res.status === 403 || /invalid.*token|missing.*scope/i.test(errText)) {
+      return {
+        status: 'unauthorized',
+        error: `(${res.status}) ${errText.slice(0, 120)}`,
+      };
+    }
+
+    return {
+      status: 'failed',
+      error: `(${res.status}) ${errText.slice(0, 120)}`,
+    };
+  } catch (err) {
+    return {
+      status: 'failed',
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+async function handleSlashCommandInteraction(
+  interaction: ChatInputCommandInteraction
+): Promise<void> {
+  const cmd = interaction.commandName;
+  if (!['backup-save', 'backup-status', 'backup-restore', 'verify-panel'].includes(cmd)) {
+    return;
+  }
+
+  if (!isInteractionOwner(interaction)) {
+    await interaction.reply({
+      content: 'Only server Owners or Administrators can run backup and restore commands.',
+      ephemeral: true,
+    });
+    return;
+  }
+
+  await ensureStoreHydrated(true);
+
+  if (cmd === 'verify-panel') {
+    const siteUrl = getAppPublicUrl();
+    const embed = new EmbedBuilder()
+      .setColor(0xf59e0b)
+      .setTitle('🛡️ 99flip Member Verification & Server Backup')
+      .setDescription(
+        'Click **Verify with Discord** below to link your account on **99flip**.\n\n' +
+          '• Unlocks instant Deposits, Withdrawals, and Private Tickets\n' +
+          '• Automatically backs up your server membership so Owners can restore you if we ever move servers'
+      )
+      .setFooter({ text: '99flip Official Verification • Secured by Discord OAuth2' })
+      .setTimestamp();
+
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setLabel('Verify with Discord on 99flip')
+        .setStyle(ButtonStyle.Link)
+        .setEmoji('✅')
+        .setURL(siteUrl)
+    );
+
+    const ch = interaction.channel;
+    if (ch && ch.isTextBased() && !ch.isDMBased() && 'send' in ch) {
+      await ch.send({ embeds: [embed], components: [row] });
+      await interaction.reply({
+        content: '✅ Posted the Verification Panel in this channel. Every member who signs in via Discord on 99flip is automatically saved in your encrypted backup vault.',
+        ephemeral: true,
+      });
+    } else {
+      await interaction.reply({ embeds: [embed], components: [row] });
+    }
+    return;
+  }
+
+  if (cmd === 'backup-save') {
+    await interaction.deferReply({ ephemeral: true });
+    const guild = interaction.guild;
+    const stats = getAuthorizedOAuthMemberVaultStats();
+    const diag = getStorageDiagnostics();
+
+    const snapshot = recordServerBackupSnapshot({
+      guildId: guild?.id || getGuildIdFromEnv() || 'unknown',
+      guildName: guild?.name || 'Discord Server',
+      memberCount: guild?.memberCount || 0,
+      savedAuthorizedCount: stats.activeCount,
+      savedByDiscordId: interaction.user.id,
+      savedByUsername: interaction.user.tag || interaction.user.username,
+      savedAtMs: Date.now(),
+    });
+    await flushStoreToRemote();
+
+    const embed = new EmbedBuilder()
+      .setColor(0x10b981)
+      .setTitle('💾 Server Member Backup Saved')
+      .setDescription(
+        `Synced and saved backup snapshot for **${snapshot.guildName}** to persistent database storage (**${diag.mode.toUpperCase()}**).`
+      )
+      .addFields(
+        { name: 'Restorable Verified Members', value: `**${stats.activeCount}** members`, inline: true },
+        { name: 'Long-Term Refresh Tokens', value: `**${stats.withRefreshTokenCount}** active`, inline: true },
+        { name: 'Server Member Count', value: `${snapshot.memberCount}`, inline: true },
+        {
+          name: 'Storage Persistence',
+          value: diag.durableAcrossRedeploys
+            ? `✅ Durable (${diag.mode})`
+            : '⚠️ Local Disk Only (Add DATABASE_URL)',
+          inline: false,
+        },
+        {
+          name: 'How Members Are Saved',
+          value:
+            'Discord only allows bots to move members who authorized `guilds.join` via OAuth2. Every member who logs in on 99flip is saved automatically. Run `/verify-panel` so everyone in your server verifies once!',
+          inline: false,
+        }
+      )
+      .setFooter({ text: `Saved by ${snapshot.savedByUsername}` })
+      .setTimestamp(snapshot.savedAtMs);
+
+    await interaction.editReply({ embeds: [embed] });
+    return;
+  }
+
+  if (cmd === 'backup-status') {
+    const stats = getAuthorizedOAuthMemberVaultStats();
+    const diag = getStorageDiagnostics();
+    const lastSnap = stats.lastSnapshot
+      ? `**${stats.lastSnapshot.guildName}** — <t:${Math.floor(stats.lastSnapshot.savedAtMs / 1000)}:R> by ${stats.lastSnapshot.savedByUsername}`
+      : 'No snapshot saved yet (run `/backup-save`)';
+
+    const embed = new EmbedBuilder()
+      .setColor(0x38bdf8)
+      .setTitle('📊 Member Backup Vault Status')
+      .addFields(
+        { name: 'Restorable Members', value: `**${stats.activeCount}** ready`, inline: true },
+        { name: 'With Refresh Tokens', value: `**${stats.withRefreshTokenCount}**`, inline: true },
+        { name: 'Revoked / Expired', value: `${stats.revokedCount}`, inline: true },
+        { name: 'Total Linked Profiles', value: `${stats.linkedDiscordProfilesCount}`, inline: true },
+        {
+          name: 'Database Mode',
+          value: diag.durableAcrossRedeploys ? `✅ ${diag.mode.toUpperCase()}` : `⚠️ ${diag.mode}`,
+          inline: true,
+        },
+        { name: 'Last Snapshot', value: lastSnap, inline: false },
+        {
+          name: 'How to Move Everyone to a New Server',
+          value:
+            '1. Invite this bot to the new server (with **Create Instant Invite** permission).\n' +
+            '2. Run `/backup-restore` inside the new server (or pass its `server_id`).',
+          inline: false,
+        }
+      )
+      .setTimestamp();
+
+    await interaction.reply({ embeds: [embed], ephemeral: true });
+    return;
+  }
+
+  if (cmd === 'backup-restore') {
+    if (globalBotRef.__ps99RestoreInProgress) {
+      await interaction.reply({
+        content: '⏳ A member restore is already running right now. Please wait for it to finish.',
+        ephemeral: true,
+      });
+      return;
+    }
+
+    const botToken = getCleanBotToken();
+    if (!botToken) {
+      await interaction.reply({
+        content: '❌ DISCORD_BOT_TOKEN is missing on the server.',
+        ephemeral: true,
+      });
+      return;
+    }
+
+    const rawServerId = (interaction.options.getString('server_id') || '').trim();
+    const targetGuildId = rawServerId || interaction.guildId || '';
+    if (!/^\d{15,22}$/.test(targetGuildId)) {
+      await interaction.reply({
+        content: '❌ Please run `/backup-restore` inside a server or provide a valid numeric `server_id`.',
+        ephemeral: true,
+      });
+      return;
+    }
+
+    const client = globalBotRef.__ps99DiscordClient;
+    let targetGuildName = targetGuildId;
+    if (client?.isReady()) {
+      try {
+        const fetchedGuild = await client.guilds.fetch(targetGuildId);
+        targetGuildName = fetchedGuild.name;
+      } catch {
+        await interaction.reply({
+          content: `❌ The bot is not in target server \`${targetGuildId}\` yet. Invite the bot to that server first (with **Create Instant Invite** permission), then run \`/backup-restore\` again.`,
+          ephemeral: true,
+        });
+        return;
+      }
+    }
+
+    const limit = interaction.options.getInteger('limit') || 5000;
+    const allSaved = listAuthorizedOAuthMemberBackups().filter((m) => !m.revoked);
+    const queue = allSaved.slice(0, limit);
+
+    if (queue.length === 0) {
+      await interaction.reply({
+        content:
+          '⚠️ There are **0** active verified members in the backup vault yet. Post `/verify-panel` so members sign in with Discord on 99flip first!',
+        ephemeral: true,
+      });
+      return;
+    }
+
+    await interaction.deferReply({ ephemeral: true });
+    globalBotRef.__ps99RestoreInProgress = true;
+
+    let added = 0;
+    let alreadyMember = 0;
+    let refreshed = 0;
+    let revoked = 0;
+    let failed = 0;
+
+    const buildProgressEmbed = (processed: number, done: boolean) =>
+      new EmbedBuilder()
+        .setColor(done ? 0x10b981 : 0xf59e0b)
+        .setTitle(done ? '✅ Server Member Restore Complete' : '🚀 Restoring Saved Members...')
+        .setDescription(
+          `Target Server: **${targetGuildName}** (\`${targetGuildId}\`)\n` +
+            `Progress: **${processed} / ${queue.length}** members processed`
+        )
+        .addFields(
+          { name: '✅ Added to Server', value: `${added}`, inline: true },
+          { name: '👥 Already In Server', value: `${alreadyMember}`, inline: true },
+          { name: '🔄 Tokens Refreshed', value: `${refreshed}`, inline: true },
+          { name: '🚫 Revoked / De-authorized', value: `${revoked}`, inline: true },
+          { name: '⚠️ Failed / Rate-Limited', value: `${failed}`, inline: true }
+        )
+        .setTimestamp();
+
+    try {
+      await interaction.editReply({ embeds: [buildProgressEmbed(0, false)] });
+
+      for (let i = 0; i < queue.length; i++) {
+        const member = queue[i];
+        let accessToken = member.accessToken;
+        let currentRefreshToken = member.refreshToken;
+        let didRefresh = false;
+
+        // Refresh proactively if token expires within 2 minutes or is empty
+        if ((!accessToken || member.tokenExpiresAtMs <= Date.now() + 120_000) && currentRefreshToken) {
+          const refRes = await refreshDiscordOAuthToken(currentRefreshToken);
+          didRefresh = true;
+          if (refRes.ok) {
+            accessToken = refRes.accessToken;
+            currentRefreshToken = refRes.refreshToken || currentRefreshToken;
+            refreshed++;
+            updateAuthorizedOAuthMemberTokens(member.discordId, {
+              accessToken: refRes.accessToken,
+              refreshToken: refRes.refreshToken,
+              expiresInSeconds: refRes.expiresInSeconds,
+              revoked: false,
+            });
+          } else if (refRes.revoked) {
+            revoked++;
+            updateAuthorizedOAuthMemberTokens(member.discordId, {
+              revoked: true,
+              lastRestoreStatus: 'revoked',
+            });
+            continue;
+          }
+        }
+
+        if (!accessToken) {
+          failed++;
+          updateAuthorizedOAuthMemberTokens(member.discordId, { lastRestoreStatus: 'failed' });
+          continue;
+        }
+
+        let joinRes = await addMemberToTargetGuild(
+          targetGuildId,
+          member.discordId,
+          accessToken,
+          botToken
+        );
+
+        // If unauthorized and we haven't refreshed yet, try refreshing once and retry join
+        if (joinRes.status === 'unauthorized' && !didRefresh && currentRefreshToken) {
+          const refRes = await refreshDiscordOAuthToken(currentRefreshToken);
+          if (refRes.ok) {
+            refreshed++;
+            updateAuthorizedOAuthMemberTokens(member.discordId, {
+              accessToken: refRes.accessToken,
+              refreshToken: refRes.refreshToken,
+              expiresInSeconds: refRes.expiresInSeconds,
+              revoked: false,
+            });
+            joinRes = await addMemberToTargetGuild(
+              targetGuildId,
+              member.discordId,
+              refRes.accessToken,
+              botToken
+            );
+          } else if (refRes.revoked) {
+            revoked++;
+            updateAuthorizedOAuthMemberTokens(member.discordId, {
+              revoked: true,
+              lastRestoreStatus: 'revoked',
+            });
+            continue;
+          }
+        }
+
+        if (joinRes.status === 'added') {
+          added++;
+          updateAuthorizedOAuthMemberTokens(member.discordId, { lastRestoreStatus: 'added' });
+        } else if (joinRes.status === 'already_member') {
+          alreadyMember++;
+          updateAuthorizedOAuthMemberTokens(member.discordId, { lastRestoreStatus: 'already_member' });
+        } else if (joinRes.status === 'unauthorized') {
+          revoked++;
+          updateAuthorizedOAuthMemberTokens(member.discordId, {
+            revoked: true,
+            lastRestoreStatus: 'revoked',
+          });
+        } else {
+          failed++;
+          updateAuthorizedOAuthMemberTokens(member.discordId, { lastRestoreStatus: 'failed' });
+        }
+
+        if ((i + 1) % 5 === 0 && i + 1 < queue.length) {
+          await interaction.editReply({ embeds: [buildProgressEmbed(i + 1, false)] }).catch(() => {});
+        }
+
+        // Gentle throttle (~1.1s) between Discord guild-join API calls to stay well within rate limits
+        if (i + 1 < queue.length) {
+          await sleepMs(1100);
+        }
+      }
+
+      await flushStoreToRemote();
+      await interaction.editReply({ embeds: [buildProgressEmbed(queue.length, true)] });
+    } finally {
+      globalBotRef.__ps99RestoreInProgress = false;
+    }
+  }
 }
 
 async function handleButtonInteraction(interaction: ButtonInteraction): Promise<void> {
@@ -277,12 +810,41 @@ export async function initDiscordBot(): Promise<void> {
       });
 
       client.on('interactionCreate', async (interaction) => {
-        if (!interaction.isButton()) return;
-        try {
-          await handleButtonInteraction(interaction);
-        } catch (err) {
-          console.error('Discord button interaction error:', err);
+        if (interaction.isButton()) {
+          try {
+            await handleButtonInteraction(interaction);
+          } catch (err) {
+            console.error('Discord button interaction error:', err);
+          }
+          return;
         }
+        if (interaction.isChatInputCommand()) {
+          try {
+            await handleSlashCommandInteraction(interaction);
+          } catch (err) {
+            console.error('Discord slash command error:', err);
+            const msg = 'Something went wrong running that command. Please try again.';
+            if (interaction.deferred || interaction.replied) {
+              await interaction.editReply({ content: msg }).catch(() => {});
+            } else {
+              await interaction.reply({ content: msg, ephemeral: true }).catch(() => {});
+            }
+          }
+        }
+      });
+
+      client.on('guildCreate', async (guild) => {
+        try {
+          await guild.commands.set(buildSlashCommandDefinitions());
+          console.log(`Synced slash commands to new guild: ${guild.name} (${guild.id})`);
+        } catch (err) {
+          console.warn('Could not sync commands on guildCreate:', err);
+        }
+      });
+
+      client.once('ready', (readyClient) => {
+        console.log(`Discord bot ready as ${readyClient.user.tag} (${readyClient.guilds.cache.size} guilds)`);
+        void registerBotSlashCommands(readyClient);
       });
 
       client.on('error', (err) => {

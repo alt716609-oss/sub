@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Pool } from 'pg';
+import { decryptVaultSecret, encryptVaultSecret } from './memberVaultCrypto.ts';
 import {
   computeLevelProgress,
   computePvpTaxSplit,
@@ -246,6 +247,33 @@ export interface StoredTipRecord {
   createdAtMs: number;
 }
 
+export interface StoredOAuthMemberBackup {
+  discordId: string;
+  discordUsername: string;
+  discordDisplayName?: string;
+  avatarUrl?: string;
+  encryptedAccessToken: string;
+  encryptedRefreshToken?: string;
+  tokenExpiresAtMs: number;
+  scope: string;
+  sourceGuildId?: string;
+  revoked?: boolean;
+  savedAtMs: number;
+  updatedAtMs: number;
+  lastRestoreStatus?: 'added' | 'already_member' | 'revoked' | 'failed';
+  lastRestoredAtMs?: number;
+}
+
+export interface SavedServerBackupSnapshot {
+  guildId: string;
+  guildName: string;
+  memberCount: number;
+  savedAuthorizedCount: number;
+  savedByDiscordId: string;
+  savedByUsername: string;
+  savedAtMs: number;
+}
+
 interface DiscordStoreData {
   profilesByDiscordId: Record<string, DiscordLinkedProfile>;
   profilesByRobloxId: Record<string, DiscordLinkedProfile>;
@@ -270,6 +298,8 @@ interface DiscordStoreData {
   pendingProofClaims?: Record<string, StoredPendingProofClaim>;
   tipHistory?: StoredTipRecord[];
   processedTipKeys?: Record<string, StoredTipRecord>;
+  savedOAuthMembersByDiscordId?: Record<string, StoredOAuthMemberBackup>;
+  lastMemberBackupSnapshot?: SavedServerBackupSnapshot | null;
   updatedAtMs?: number;
 }
 
@@ -448,6 +478,8 @@ function createDefaultStore(): DiscordStoreData {
     pendingProofClaims: {},
     tipHistory: [],
     processedTipKeys: {},
+    savedOAuthMembersByDiscordId: {},
+    lastMemberBackupSnapshot: null,
     updatedAtMs: 0,
   };
 }
@@ -501,6 +533,8 @@ function normalizeStoreData(parsed: Partial<DiscordStoreData>): DiscordStoreData
     pendingProofClaims: parsed.pendingProofClaims || {},
     tipHistory: Array.isArray(parsed.tipHistory) ? parsed.tipHistory : [],
     processedTipKeys: parsed.processedTipKeys || {},
+    savedOAuthMembersByDiscordId: parsed.savedOAuthMembersByDiscordId || {},
+    lastMemberBackupSnapshot: parsed.lastMemberBackupSnapshot || null,
     updatedAtMs: typeof parsed.updatedAtMs === 'number' ? parsed.updatedAtMs : 0,
   };
 }
@@ -511,6 +545,7 @@ export function hasSubstantiveStoreData(store: DiscordStoreData | null | undefin
     Object.keys(store.registeredUsersByUid || {}).length > 0 ||
     Object.keys(store.profilesByDiscordId || {}).length > 0 ||
     Object.keys(store.profilesByRobloxId || {}).length > 0 ||
+    Object.keys(store.savedOAuthMembersByDiscordId || {}).length > 0 ||
     Object.keys(store.tradesById || {}).length > 0 ||
     Object.keys(store.promoCodes || {}).length > 0 ||
     (store.rooms?.length || 0) > 0 ||
@@ -654,6 +689,27 @@ export function mergeStoreDataSafely(
       ...(base.processedTipKeys || {}),
       ...(incoming.processedTipKeys || {}),
     },
+    savedOAuthMembersByDiscordId: (() => {
+      const mergedMembers: Record<string, StoredOAuthMemberBackup> = {
+        ...(base.savedOAuthMembersByDiscordId || {}),
+      };
+      for (const [discordId, rec] of Object.entries(incoming.savedOAuthMembersByDiscordId || {})) {
+        const existing = mergedMembers[discordId];
+        if (!existing || (rec.updatedAtMs || 0) >= (existing.updatedAtMs || 0)) {
+          mergedMembers[discordId] = {
+            ...existing,
+            ...rec,
+            encryptedRefreshToken: rec.encryptedRefreshToken || existing?.encryptedRefreshToken,
+          };
+        }
+      }
+      return mergedMembers;
+    })(),
+    lastMemberBackupSnapshot:
+      (incoming.lastMemberBackupSnapshot?.savedAtMs || 0) >=
+      (base.lastMemberBackupSnapshot?.savedAtMs || 0)
+        ? incoming.lastMemberBackupSnapshot || base.lastMemberBackupSnapshot
+        : base.lastMemberBackupSnapshot,
     updatedAtMs: Math.max(base.updatedAtMs || 0, incoming.updatedAtMs || 0, Date.now()),
   });
 }
@@ -3573,6 +3629,9 @@ export function exportFullStoreBackup(): {
   store: DiscordStoreData;
 } {
   const snapshot = structuredClone(getStore());
+  // Security: never expose encrypted OAuth member tokens or pending proof claims in client exports
+  snapshot.savedOAuthMembersByDiscordId = {};
+  snapshot.pendingProofClaims = {};
   return {
     version: 1,
     exportedAtMs: Date.now(),
@@ -3937,5 +3996,169 @@ export function listUserTipHistory(uid: string): StoredTipRecord[] {
     .filter((t) => t.fromUid === uid || t.toUid === uid)
     .slice(0, 30);
 }
+
+// --- Encrypted Discord OAuth2 Member Backup Vault (guilds.join Server Restore) ---
+
+export interface DecryptedOAuthMemberBackup {
+  discordId: string;
+  discordUsername: string;
+  discordDisplayName?: string;
+  avatarUrl?: string;
+  accessToken: string;
+  refreshToken: string | null;
+  tokenExpiresAtMs: number;
+  scope: string;
+  sourceGuildId?: string;
+  revoked: boolean;
+  savedAtMs: number;
+  updatedAtMs: number;
+  lastRestoreStatus?: 'added' | 'already_member' | 'revoked' | 'failed';
+  lastRestoredAtMs?: number;
+}
+
+export function saveAuthorizedOAuthMemberBackup(input: {
+  discordId: string;
+  discordUsername: string;
+  discordDisplayName?: string;
+  avatarUrl?: string;
+  accessToken: string;
+  refreshToken?: string | null;
+  expiresInSeconds?: number;
+  scope?: string;
+  sourceGuildId?: string;
+}): StoredOAuthMemberBackup | null {
+  const discordId = String(input.discordId || '').trim();
+  if (!/^\d{15,22}$/.test(discordId) || !input.accessToken) {
+    return null;
+  }
+  const store = getStore();
+  if (!store.savedOAuthMembersByDiscordId) {
+    store.savedOAuthMembersByDiscordId = {};
+  }
+  const now = Date.now();
+  const prev = store.savedOAuthMembersByDiscordId[discordId];
+  const expiresInMs = Math.max(60, Math.round(Number(input.expiresInSeconds) || 604_800)) * 1000;
+  const scope = (input.scope || prev?.scope || 'identify email guilds guilds.join').trim();
+
+  const encryptedAccessToken = encryptVaultSecret(input.accessToken);
+  const encryptedRefreshToken = input.refreshToken
+    ? encryptVaultSecret(input.refreshToken)
+    : prev?.encryptedRefreshToken;
+
+  const record: StoredOAuthMemberBackup = {
+    discordId,
+    discordUsername: String(input.discordUsername || prev?.discordUsername || 'Member').slice(0, 64),
+    discordDisplayName: String(
+      input.discordDisplayName || prev?.discordDisplayName || input.discordUsername || 'Member'
+    ).slice(0, 64),
+    avatarUrl: input.avatarUrl || prev?.avatarUrl || '',
+    encryptedAccessToken,
+    encryptedRefreshToken,
+    tokenExpiresAtMs: now + expiresInMs,
+    scope,
+    sourceGuildId: input.sourceGuildId || prev?.sourceGuildId,
+    revoked: false,
+    savedAtMs: prev?.savedAtMs || now,
+    updatedAtMs: now,
+    lastRestoreStatus: prev?.lastRestoreStatus,
+    lastRestoredAtMs: prev?.lastRestoredAtMs,
+  };
+
+  store.savedOAuthMembersByDiscordId[discordId] = record;
+  persistStore();
+  return record;
+}
+
+export function updateAuthorizedOAuthMemberTokens(
+  discordId: string,
+  patch: {
+    accessToken?: string;
+    refreshToken?: string;
+    expiresInSeconds?: number;
+    revoked?: boolean;
+    lastRestoreStatus?: 'added' | 'already_member' | 'revoked' | 'failed';
+  }
+): void {
+  const store = getStore();
+  const existing = store.savedOAuthMembersByDiscordId?.[discordId];
+  if (!existing) return;
+  const now = Date.now();
+  if (patch.accessToken) {
+    existing.encryptedAccessToken = encryptVaultSecret(patch.accessToken);
+    const expiresInMs = Math.max(60, Math.round(Number(patch.expiresInSeconds) || 604_800)) * 1000;
+    existing.tokenExpiresAtMs = now + expiresInMs;
+  }
+  if (patch.refreshToken) {
+    existing.encryptedRefreshToken = encryptVaultSecret(patch.refreshToken);
+  }
+  if (typeof patch.revoked === 'boolean') {
+    existing.revoked = patch.revoked;
+  }
+  if (patch.lastRestoreStatus) {
+    existing.lastRestoreStatus = patch.lastRestoreStatus;
+    existing.lastRestoredAtMs = now;
+  }
+  existing.updatedAtMs = now;
+  persistStore();
+}
+
+export function listAuthorizedOAuthMemberBackups(): DecryptedOAuthMemberBackup[] {
+  const store = getStore();
+  const map = store.savedOAuthMembersByDiscordId || {};
+  const list: DecryptedOAuthMemberBackup[] = [];
+  for (const rec of Object.values(map)) {
+    const accessToken = decryptVaultSecret(rec.encryptedAccessToken);
+    const refreshToken = decryptVaultSecret(rec.encryptedRefreshToken);
+    if (!accessToken && !refreshToken) continue;
+    list.push({
+      discordId: rec.discordId,
+      discordUsername: rec.discordUsername,
+      discordDisplayName: rec.discordDisplayName,
+      avatarUrl: rec.avatarUrl,
+      accessToken: accessToken || '',
+      refreshToken,
+      tokenExpiresAtMs: rec.tokenExpiresAtMs || 0,
+      scope: rec.scope || 'guilds.join',
+      sourceGuildId: rec.sourceGuildId,
+      revoked: Boolean(rec.revoked),
+      savedAtMs: rec.savedAtMs || 0,
+      updatedAtMs: rec.updatedAtMs || 0,
+      lastRestoreStatus: rec.lastRestoreStatus,
+      lastRestoredAtMs: rec.lastRestoredAtMs,
+    });
+  }
+  return list.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+}
+
+export function getAuthorizedOAuthMemberVaultStats(): {
+  totalSaved: number;
+  activeCount: number;
+  withRefreshTokenCount: number;
+  revokedCount: number;
+  linkedDiscordProfilesCount: number;
+  lastSnapshot: SavedServerBackupSnapshot | null;
+} {
+  const store = getStore();
+  const all = Object.values(store.savedOAuthMembersByDiscordId || {});
+  const active = all.filter((r) => !r.revoked);
+  const withRefresh = active.filter((r) => Boolean(r.encryptedRefreshToken));
+  const revoked = all.filter((r) => Boolean(r.revoked));
+  return {
+    totalSaved: all.length,
+    activeCount: active.length,
+    withRefreshTokenCount: withRefresh.length,
+    revokedCount: revoked.length,
+    linkedDiscordProfilesCount: Object.keys(store.profilesByDiscordId || {}).length,
+    lastSnapshot: store.lastMemberBackupSnapshot || null,
+  };
+}
+
+export function recordServerBackupSnapshot(snapshot: SavedServerBackupSnapshot): SavedServerBackupSnapshot {
+  const store = getStore();
+  store.lastMemberBackupSnapshot = snapshot;
+  persistStore();
+  return snapshot;
+}
+
 
 
