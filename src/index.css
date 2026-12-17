@@ -1,0 +1,507 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    --vault-canvas: #090c14;
+    --vault-surface: #111623;
+    --vault-elevated: #171e2f;
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--vault-canvas);
+    color: #f1f5f9;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Smooth slim scrollbars matching Obsidian Vault theme */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #222b3e;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #33415f;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Obsidian Vault elevated card surfaces with crisp specular top edge */
+.vault-card {
+  background: linear-gradient(175deg, rgba(24, 31, 48, 0.96) 0%, rgba(14, 19, 31, 0.99) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  box-shadow:
+    0 18px 40px -18px rgba(2, 6, 23, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.vault-card-interactive {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+.vault-card-interactive::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(112deg, transparent 32%, rgba(255, 255, 255, 0.075) 50%, transparent 68%);
+  transform: translateX(-115%);
+  transition: transform 600ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.vault-card-interactive:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    0 22px 44px -16px rgba(2, 6, 23, 0.95),
+    0 0 0 1px rgba(56, 189, 248, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.13);
+}
+
+.vault-card-interactive:hover::after {
+  transform: translateX(115%);
+}
+
+/* Tactile Sculpted 3D-Bevel Arena Buttons */
+.btn-emerald {
+  background: linear-gradient(180deg, #34d399 0%, #10b981 100%);
+  color: #04130d;
+  border: 1px solid rgba(110, 231, 183, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -2px 0 rgba(6, 78, 59, 0.45),
+    0 8px 20px -6px rgba(16, 185, 129, 0.55);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, box-shadow 160ms ease;
+}
+
+.btn-emerald:hover:not(:disabled) {
+  filter: brightness(1.07);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -2px 0 rgba(6, 78, 59, 0.45),
+    0 12px 26px -6px rgba(16, 185, 129, 0.72);
+}
+
+.btn-emerald:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.btn-primary {
+  background: linear-gradient(180deg, #38bdf8 0%, #2563eb 100%);
+  color: #ffffff;
+  border: 1px solid rgba(125, 211, 252, 0.4);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -2px 0 rgba(30, 58, 138, 0.55),
+    0 8px 20px -6px rgba(37, 99, 235, 0.55);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, box-shadow 160ms ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -2px 0 rgba(30, 58, 138, 0.55),
+    0 12px 26px -6px rgba(56, 189, 248, 0.65);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.btn-ruby {
+  background: linear-gradient(180deg, #fb7185 0%, #e11d48 100%);
+  color: #ffffff;
+  border: 1px solid rgba(253, 164, 175, 0.38);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -2px 0 rgba(136, 19, 55, 0.55),
+    0 8px 20px -6px rgba(225, 29, 72, 0.55);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, box-shadow 160ms ease;
+}
+
+.btn-ruby:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.btn-ruby:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.btn-gold {
+  background: linear-gradient(180deg, #fcd34d 0%, #f59e0b 100%);
+  color: #1c1002;
+  border: 1px solid rgba(254, 240, 138, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -2px 0 rgba(146, 64, 14, 0.45),
+    0 8px 20px -6px rgba(245, 158, 11, 0.55);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, box-shadow 160ms ease;
+}
+
+.btn-gold:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.btn-gold:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.btn-discord {
+  background: linear-gradient(180deg, #6d78ff 0%, #5865F2 100%);
+  color: #ffffff;
+  border: 1px solid rgba(165, 180, 252, 0.35);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -2px 0 rgba(49, 46, 129, 0.55),
+    0 8px 20px -6px rgba(88, 101, 242, 0.55);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, box-shadow 160ms ease;
+}
+
+.btn-discord:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.btn-discord:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.btn-surface {
+  background: linear-gradient(180deg, #1d2539 0%, #151c2c 100%);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 12px -4px rgba(2, 6, 23, 0.6);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), background 160ms ease, border-color 160ms ease;
+}
+
+.btn-surface:hover:not(:disabled) {
+  background: linear-gradient(180deg, #25304a 0%, #1b2337 100%);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: #ffffff;
+}
+
+.btn-surface:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+@keyframes modalEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes backdropEnter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes heroSheenSweep {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  35%, 100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+@keyframes bulbTwinkle {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes gemFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes diceTumble {
+  0% {
+    transform: perspective(520px) rotateX(0deg) rotateY(0deg) rotateZ(0deg) translateY(0px) scale(1);
+  }
+  20% {
+    transform: perspective(520px) rotateX(34deg) rotateY(-28deg) rotateZ(-12deg) translateY(-9px) scale(1.12);
+  }
+  45% {
+    transform: perspective(520px) rotateX(-28deg) rotateY(32deg) rotateZ(10deg) translateY(-4px) scale(0.95);
+  }
+  70% {
+    transform: perspective(520px) rotateX(20deg) rotateY(-18deg) rotateZ(-7deg) translateY(-7px) scale(1.07);
+  }
+  100% {
+    transform: perspective(520px) rotateX(0deg) rotateY(0deg) rotateZ(0deg) translateY(0px) scale(1);
+  }
+}
+
+@keyframes diceLandBounce {
+  0% {
+    transform: scale(1.16) translateY(-8px);
+  }
+  55% {
+    transform: scale(0.94) translateY(2px);
+  }
+  80% {
+    transform: scale(1.04) translateY(-1px);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes coinFlipRuby {
+  0% {
+    transform: perspective(1000px) rotateY(0deg) rotateX(0deg) translateY(0px) scale(1);
+  }
+  28% {
+    transform: perspective(1000px) rotateY(720deg) rotateX(12deg) translateY(-28px) scale(1.22);
+  }
+  68% {
+    transform: perspective(1000px) rotateY(1620deg) rotateX(-8deg) translateY(-10px) scale(1.1);
+  }
+  88% {
+    transform: perspective(1000px) rotateY(2148deg) rotateX(3deg) translateY(3px) scale(0.96);
+  }
+  95% {
+    transform: perspective(1000px) rotateY(2164deg) rotateX(0deg) translateY(-2px) scale(1.03);
+  }
+  100% {
+    transform: perspective(1000px) rotateY(2160deg) rotateX(0deg) translateY(0px) scale(1);
+  }
+}
+
+@keyframes coinFlipSapphire {
+  0% {
+    transform: perspective(1000px) rotateY(0deg) rotateX(0deg) translateY(0px) scale(1);
+  }
+  28% {
+    transform: perspective(1000px) rotateY(720deg) rotateX(12deg) translateY(-28px) scale(1.22);
+  }
+  68% {
+    transform: perspective(1000px) rotateY(1620deg) rotateX(-8deg) translateY(-10px) scale(1.1);
+  }
+  88% {
+    transform: perspective(1000px) rotateY(1968deg) rotateX(3deg) translateY(3px) scale(0.96);
+  }
+  95% {
+    transform: perspective(1000px) rotateY(1984deg) rotateX(0deg) translateY(-2px) scale(1.03);
+  }
+  100% {
+    transform: perspective(1000px) rotateY(1980deg) rotateX(0deg) translateY(0px) scale(1);
+  }
+}
+
+@keyframes coinShadowPulse {
+  0%, 100% {
+    transform: scaleX(1);
+    opacity: 0.7;
+  }
+  30% {
+    transform: scaleX(0.55);
+    opacity: 0.3;
+  }
+  70% {
+    transform: scaleX(0.8);
+    opacity: 0.5;
+  }
+}
+
+@keyframes coinImpactRing {
+  0% {
+    transform: scale(0.72);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+@keyframes potShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+}
+
+.animate-modal-enter {
+  animation: modalEnter 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-backdrop-enter {
+  animation: backdropEnter 160ms ease-out forwards;
+}
+
+.animate-card-enter {
+  animation: cardEnter 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-dice-roll {
+  animation: diceTumble 420ms cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-dice-land {
+  animation: diceLandBounce 340ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-coin-ruby {
+  animation: coinFlipRuby 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-coin-sapphire {
+  animation: coinFlipSapphire 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-coin-shadow {
+  animation: coinShadowPulse 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-coin-impact {
+  animation: coinImpactRing 750ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-hero-sheen {
+  animation: heroSheenSweep 7.5s ease-in-out infinite;
+}
+
+.animate-bulb-twinkle {
+  animation: bulbTwinkle 2.4s ease-in-out infinite;
+}
+
+.animate-gem-float {
+  animation: gemFloat 3.6s ease-in-out infinite;
+}
+
+.animate-pot-shimmer {
+  animation: potShimmer 2.5s linear infinite;
+}
+
+@keyframes marqueeScroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  animation: marqueeScroll 32s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+.arena-prism-line {
+  background: linear-gradient(
+    90deg,
+    rgba(16, 185, 129, 0.65),
+    rgba(56, 189, 248, 0.85),
+    rgba(245, 158, 11, 0.7),
+    rgba(244, 63, 94, 0.6)
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-modal-enter,
+  .animate-backdrop-enter,
+  .animate-card-enter,
+  .animate-dice-roll,
+  .animate-dice-land,
+  .animate-coin-ruby,
+  .animate-coin-sapphire,
+  .animate-coin-shadow,
+  .animate-coin-impact,
+  .animate-hero-sheen,
+  .animate-bulb-twinkle,
+  .animate-gem-float,
+  .animate-pot-shimmer,
+  .animate-marquee {
+    animation: none;
+  }
+
+  .vault-card-interactive,
+  .vault-card-interactive::after {
+    transition: none;
+    transform: none;
+  }
+}

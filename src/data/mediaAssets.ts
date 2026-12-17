@@ -1,0 +1,21 @@
+import heroBannerImg from '../assets/images/hero_discord_banner_1797414138705.jpg';
+import gameDiceImg from '../assets/images/ps99_dice_duels_1797415857153.jpg';
+import gameCoinflipImg from '../assets/images/ps99_coinflip_1797415858443.jpg';
+import gameJackpotImg from '../assets/images/ps99_jackpot_vault_1797415857686.jpg';
+import petDragonImg from '../assets/images/pet_titanic_dragon_1797414140934.jpg';
+import petJaguarImg from '../assets/images/pet_huge_jaguar_1797414139038.jpg';
+import appLogoImg from '../assets/images/nineflip_app_logo_1797430898345.jpg';
+import discordLogoImg from '../assets/images/nineflip_discord_logo_1797430900943.jpg';
+import coinflipRubyImg from '../assets/images/coinflip_ruby_heads_1797490630615.jpg';
+import coinflipSapphireImg from '../assets/images/coinflip_sapphire_tails_1797490628488.jpg';
+
+export const HERO_BANNER_IMG = heroBannerImg;
+export const GAME_DICE_IMG = gameDiceImg;
+export const GAME_COINFLIP_IMG = gameCoinflipImg;
+export const GAME_JACKPOT_IMG = gameJackpotImg;
+export const PET_DRAGON_IMG = petDragonImg;
+export const PET_JAGUAR_IMG = petJaguarImg;
+export const APP_LOGO_IMG = appLogoImg;
+export const DISCORD_LOGO_IMG = discordLogoImg;
+export const COINFLIP_RUBY_IMG = coinflipRubyImg;
+export const COINFLIP_SAPPHIRE_IMG = coinflipSapphireImg;

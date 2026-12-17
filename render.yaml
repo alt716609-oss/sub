@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: 99flip
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: OAUTH_STATE_SECRET
+        generateValue: true
+      - key: APP_URL
+        sync: false
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DISCORD_CLIENT_SECRET
+        sync: false
+      - key: DISCORD_BOT_TOKEN
+        sync: false
+      - key: DISCORD_GUILD_ID
+        sync: false
+      - key: DISCORD_TICKET_CATEGORY_ID
+        sync: false
+      - key: DISCORD_OWNER_ROLE_ID
+        sync: false
+      - key: DISCORD_OWNER_USER_IDS
+        sync: false
+      - key: ROBLOX_OPEN_CLOUD_API_KEY
+        sync: false
+      - key: ROBLOX_COOKIE
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: KV_REST_API_URL
+        sync: false
+      - key: KV_REST_API_TOKEN
+        sync: false
+      - key: PS99_DATA_DIR
+        sync: false
+

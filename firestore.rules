@@ -1,0 +1,613 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email in ['nadirgamer119@gmail.com', 'nadireditor85@gmail.com'] ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function callerUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isStaffWithCap(cap) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && (
+          callerUserDoc().rank == 'Owner' ||
+          ('role' in callerUserDoc() && callerUserDoc().role in ['Owner', 'Admin', 'Moderator', 'Helper'])
+        )
+        && (
+          callerUserDoc().rank == 'Owner' ||
+          ('role' in callerUserDoc() && callerUserDoc().role == 'Owner') ||
+          (
+            'permissions' in callerUserDoc()
+            && callerUserDoc().permissions is map
+            && cap in callerUserDoc().permissions
+            && callerUserDoc().permissions[cap] == true
+          )
+        );
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'robloxUsername', 'level', 'rank', 'gems', 'inventory', 'isVerified', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'robloxId', 'robloxUsername', 'displayName', 'avatarUrl',
+          'level', 'xpPercent', 'rank', 'role', 'permissions', 'gems', 'inventory',
+          'totalWagered', 'netProfit', 'biggestWin', 'played', 'won', 'lost',
+          'isVerified', 'verificationMethod', 'authProvider',
+          'discordId', 'discordUsername', 'discordAvatarUrl', 'discordGuildJoined',
+          'isMuted', 'mutedUntilMs', 'muteReason', 'isBanned', 'banReason', 'warnings',
+          'updatedAt'
+        ])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.robloxUsername is string && data.robloxUsername.size() <= 32
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 48))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 512))
+        && (!('robloxId' in data) || (data.robloxId is int && data.robloxId >= 0))
+        && data.level is int && data.level == 0
+        && (!('xpPercent' in data) || (data.xpPercent is int && data.xpPercent == 0))
+        && data.rank in ['Owner', 'Admin', 'Moderator', 'Helper', 'VIP', 'Player']
+        && (!('role' in data) || data.role in ['Owner', 'Admin', 'Moderator', 'Helper', 'VIP', 'Player'])
+        && (!('permissions' in data) || data.permissions is map)
+        && data.gems is int && data.gems >= 0
+        && data.inventory is list && data.inventory.size() <= 100
+        && (data.inventory.size() == 0 || data.inventory[0] is map)
+        && (!('totalWagered' in data) || (data.totalWagered is int && data.totalWagered >= 0))
+        && (!('netProfit' in data) || data.netProfit is int)
+        && (!('biggestWin' in data) || (data.biggestWin is int && data.biggestWin >= 0))
+        && (!('played' in data) || (data.played is int && data.played >= 0))
+        && (!('won' in data) || (data.won is int && data.won >= 0))
+        && (!('lost' in data) || (data.lost is int && data.lost >= 0))
+        && data.isVerified is bool
+        && (!('verificationMethod' in data) || (data.verificationMethod is string && data.verificationMethod.size() <= 64))
+        && (!('authProvider' in data) || data.authProvider in ['google', 'discord', 'roblox'])
+        && (!('discordId' in data) || (data.discordId is string && data.discordId.size() <= 32))
+        && (!('discordUsername' in data) || (data.discordUsername is string && data.discordUsername.size() <= 64))
+        && (!('discordAvatarUrl' in data) || (data.discordAvatarUrl is string && data.discordAvatarUrl.size() <= 512))
+        && (!('discordGuildJoined' in data) || data.discordGuildJoined is bool)
+        && (!('isMuted' in data) || data.isMuted is bool)
+        && (!('mutedUntilMs' in data) || (data.mutedUntilMs is int && data.mutedUntilMs >= 0))
+        && (!('muteReason' in data) || (data.muteReason is string && data.muteReason.size() <= 160))
+        && (!('isBanned' in data) || data.isBanned is bool)
+        && (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 160))
+        && (!('warnings' in data) || (data.warnings is list && data.warnings.size() <= 50 && (data.warnings.size() == 0 || data.warnings[0] is map)))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLeaderboard(data, uid) {
+      return data.keys().hasAll(['uid', 'username', 'level', 'totalWagered', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'robloxId', 'username', 'avatarUrl', 'level', 'totalWagered', 'updatedAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.username is string && data.username.size() <= 32
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 512))
+        && (!('robloxId' in data) || (data.robloxId is int && data.robloxId >= 0))
+        && data.level is int && data.level == 0
+        && data.totalWagered is int && data.totalWagered >= 0
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll(['id', 'createdByUid', 'status', 'firstTo', 'leftScore', 'rightScore', 'totalValue', 'seedCommitment', 'leftPlayer', 'rounds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'createdByUid', 'status', 'mode', 'firstTo', 'leftScore', 'rightScore', 'totalValue', 'seedCommitment', 'clientSeed', 'leftPlayer', 'rightPlayer', 'rounds', 'createdAt', 'updatedAt'])
+        && data.id == roomId
+        && isValidId(data.id)
+        && isValidId(data.createdByUid)
+        && data.status in ['waiting', 'live', 'completed']
+        && (!('mode' in data) || data.mode in ['classic', 'color'])
+        && data.firstTo is int && (data.firstTo == 3 || data.firstTo == 5)
+        && data.leftScore is int && data.leftScore >= 0 && data.leftScore <= 5
+        && data.rightScore is int && data.rightScore >= 0 && data.rightScore <= 5
+        && data.totalValue is int && data.totalValue >= 0
+        && data.seedCommitment is string && data.seedCommitment.size() <= 128
+        && (!('clientSeed' in data) || (data.clientSeed is string && data.clientSeed.size() <= 64))
+        && data.leftPlayer is map
+        && (!('rightPlayer' in data) || data.rightPlayer == null || data.rightPlayer is map)
+        && data.rounds is list && data.rounds.size() <= 15
+        && (data.rounds.size() == 0 || data.rounds[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCoinflip(data, flipId) {
+      return data.keys().hasAll(['id', 'createdByUid', 'status', 'creatorSide', 'totalValue', 'seedCommitment', 'leftPlayer', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'createdByUid', 'status', 'creatorSide', 'totalValue', 'seedCommitment', 'clientSeed', 'leftPlayer', 'rightPlayer', 'winnerSide', 'winnerUid', 'createdAt', 'updatedAt'])
+        && data.id == flipId
+        && isValidId(data.id)
+        && isValidId(data.createdByUid)
+        && data.status in ['waiting', 'completed']
+        && data.creatorSide in ['Ruby', 'Sapphire']
+        && data.totalValue is int && data.totalValue >= 0
+        && data.seedCommitment is string && data.seedCommitment.size() <= 128
+        && (!('clientSeed' in data) || (data.clientSeed is string && data.clientSeed.size() <= 64))
+        && data.leftPlayer is map
+        && (!('rightPlayer' in data) || data.rightPlayer == null || data.rightPlayer is map)
+        && (!('winnerSide' in data) || data.winnerSide == null || data.winnerSide in ['Ruby', 'Sapphire'])
+        && (!('winnerUid' in data) || data.winnerUid == null || isValidId(data.winnerUid))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidJackpot(data, roundId) {
+      return data.keys().hasAll(['id', 'status', 'totalValue', 'endsAtMs', 'seedCommitment', 'entries', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'status', 'totalValue', 'endsAtMs', 'seedCommitment', 'entries', 'winnerUid', 'winnerUsername', 'createdAt', 'updatedAt'])
+        && data.id == roundId
+        && isValidId(data.id)
+        && data.status in ['waiting', 'completed']
+        && data.totalValue is int && data.totalValue >= 0
+        && data.endsAtMs is int && data.endsAtMs >= 0
+        && data.seedCommitment is string && data.seedCommitment.size() <= 128
+        && data.entries is list && data.entries.size() <= 50
+        && (data.entries.size() == 0 || data.entries[0] is map)
+        && (!('winnerUid' in data) || data.winnerUid == null || isValidId(data.winnerUid))
+        && (!('winnerUsername' in data) || data.winnerUsername == null || (data.winnerUsername is string && data.winnerUsername.size() <= 32))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['uid', 'username', 'level', 'text', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'robloxId', 'username', 'level', 'rankColor', 'avatarUrl', 'text', 'isOwner', 'isAnnouncement', 'replyTo', 'createdAt'])
+        && isValidId(data.uid)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 32
+        && (!('robloxId' in data) || (data.robloxId is int && data.robloxId >= 0))
+        && data.level is int && data.level == 0
+        && (!('rankColor' in data) || (data.rankColor is string && data.rankColor.size() <= 24))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 512))
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 200
+        && (!('isOwner' in data) || data.isOwner is bool)
+        && (!('isAnnouncement' in data) || data.isAnnouncement is bool)
+        && (!('replyTo' in data) || data.replyTo == null || data.replyTo is map)
+        && data.createdAt == request.time;
+    }
+
+    function isValidTradeRequest(data) {
+      return data.keys().hasAll(['uid', 'robloxUsername', 'type', 'items', 'gemAmount', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'robloxId', 'robloxUsername', 'type', 'note', 'items', 'gemAmount',
+          'status', 'handledBy', 'handledVia', 'discordId', 'discordUsername',
+          'ticketChannelId', 'ticketUrl', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && (!('robloxId' in data) || (data.robloxId is int && data.robloxId >= 0))
+        && data.robloxUsername is string && data.robloxUsername.size() >= 1 && data.robloxUsername.size() <= 32
+        && data.type in ['deposit', 'withdraw_items', 'withdraw_gems']
+        && (!('note' in data) || (data.note is string && data.note.size() <= 200))
+        && data.items is list && data.items.size() <= 25
+        && (data.items.size() == 0 || data.items[0] is map)
+        && data.gemAmount is int && data.gemAmount >= 0
+        && data.status in ['pending', 'in_trade', 'completed', 'declined']
+        && (!('handledBy' in data) || (data.handledBy is string && data.handledBy.size() <= 32))
+        && (!('handledVia' in data) || data.handledVia in ['onsite', 'discord'])
+        && (!('discordId' in data) || (data.discordId is string && data.discordId.size() <= 32))
+        && (!('discordUsername' in data) || (data.discordUsername is string && data.discordUsername.size() <= 64))
+        && (!('ticketChannelId' in data) || (data.ticketChannelId is string && data.ticketChannelId.size() <= 32))
+        && (!('ticketUrl' in data) || (data.ticketUrl is string && data.ticketUrl.size() <= 256))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['uid', 'type', 'description', 'amount', 'status', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'type', 'description', 'amount', 'status', 'createdAt'])
+        && isValidId(data.uid)
+        && data.type is string && data.type.size() <= 32
+        && data.description is string && data.description.size() <= 160
+        && data.amount is int
+        && data.status in ['Confirmed', 'Pending']
+        && data.createdAt == request.time;
+    }
+
+    function isValidPromoCode(data, code) {
+      return data.keys().hasAll(['code', 'amount', 'active', 'createdAt'])
+        && data.keys().hasOnly(['code', 'amount', 'active', 'createdAt'])
+        && data.code == code
+        && isValidId(data.code) && data.code.size() <= 32
+        && data.amount is int && data.amount > 0
+        && data.active is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPromoRedemption(data) {
+      return data.keys().hasAll(['uid', 'code', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'code', 'createdAt'])
+        && data.uid == request.auth.uid
+        && data.code is string && data.code.size() <= 32
+        && data.createdAt == request.time;
+    }
+
+    function isValidSiteConfig(data) {
+      return data.keys().hasAll(['holderRobloxUsername', 'queueOpen', 'showHolidayLights', 'updatedAt'])
+        && data.keys().hasOnly(['holderRobloxUsername', 'tradeServerUrl', 'queueOpen', 'showHolidayLights', 'updatedAt'])
+        && data.holderRobloxUsername is string && data.holderRobloxUsername.size() >= 3 && data.holderRobloxUsername.size() <= 32
+        && (!('tradeServerUrl' in data) || (data.tradeServerUrl is string && data.tradeServerUrl.size() <= 256))
+        && data.queueOpen is bool
+        && data.showHolidayLights is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidTaxDrop(data, dropId) {
+      return data.keys().hasAll(['id', 'matchType', 'matchId', 'reportedByUid', 'winnerUid', 'winnerUsername', 'potValue', 'taxGems', 'taxPets', 'claimed', 'createdAt'])
+        && data.keys().hasOnly(['id', 'matchType', 'matchId', 'reportedByUid', 'winnerUid', 'winnerUsername', 'potValue', 'taxGems', 'taxPets', 'claimed', 'createdAt'])
+        && data.id == dropId
+        && isValidId(data.id)
+        && data.matchType in ['duel', 'coinflip', 'jackpot']
+        && isValidId(data.matchId)
+        && isValidId(data.reportedByUid)
+        && isValidId(data.winnerUid)
+        && data.winnerUsername is string && data.winnerUsername.size() >= 1 && data.winnerUsername.size() <= 32
+        && data.potValue is int && data.potValue >= 0
+        && data.taxGems is int && data.taxGems >= 0
+        && data.taxPets is list && data.taxPets.size() <= 25
+        && (data.taxPets.size() == 0 || data.taxPets[0] is map)
+        && (data.taxGems > 0 || data.taxPets.size() > 0)
+        && data.claimed is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isMatchingCompletedWinner(matchType, matchId, uid) {
+      return (
+        matchType == 'duel'
+        && exists(/databases/$(database)/documents/rooms/$(matchId))
+        && get(/databases/$(database)/documents/rooms/$(matchId)).data.status == 'completed'
+        && (
+          (get(/databases/$(database)/documents/rooms/$(matchId)).data.leftScore > get(/databases/$(database)/documents/rooms/$(matchId)).data.rightScore
+            && get(/databases/$(database)/documents/rooms/$(matchId)).data.leftPlayer.uid == uid) ||
+          (get(/databases/$(database)/documents/rooms/$(matchId)).data.rightScore > get(/databases/$(database)/documents/rooms/$(matchId)).data.leftScore
+            && get(/databases/$(database)/documents/rooms/$(matchId)).data.rightPlayer != null
+            && get(/databases/$(database)/documents/rooms/$(matchId)).data.rightPlayer.uid == uid)
+        )
+      ) || (
+        matchType == 'coinflip'
+        && exists(/databases/$(database)/documents/coinflips/$(matchId))
+        && get(/databases/$(database)/documents/coinflips/$(matchId)).data.status == 'completed'
+        && get(/databases/$(database)/documents/coinflips/$(matchId)).data.winnerUid == uid
+      ) || (
+        matchType == 'jackpot'
+        && exists(/databases/$(database)/documents/jackpots/$(matchId))
+        && get(/databases/$(database)/documents/jackpots/$(matchId)).data.status == 'completed'
+        && get(/databases/$(database)/documents/jackpots/$(matchId)).data.winnerUid == uid
+      );
+    }
+
+    function isValidTaxTreasury(data, docId) {
+      return data.keys().hasAll(['id', 'gems', 'pets', 'totalTaxGemsCollected', 'totalTaxPetsCollected', 'giveawaysCount', 'eventsCreated', 'history', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'gems', 'pets', 'totalTaxGemsCollected', 'totalTaxPetsCollected', 'giveawaysCount', 'eventsCreated', 'history', 'updatedAt'])
+        && data.id == docId
+        && isValidId(data.id)
+        && data.gems is int && data.gems >= 0
+        && data.pets is list && data.pets.size() <= 100
+        && (data.pets.size() == 0 || data.pets[0] is map)
+        && data.totalTaxGemsCollected is int && data.totalTaxGemsCollected >= 0
+        && data.totalTaxPetsCollected is int && data.totalTaxPetsCollected >= 0
+        && data.giveawaysCount is int && data.giveawaysCount >= 0
+        && data.eventsCreated is int && data.eventsCreated >= 0
+        && data.history is list && data.history.size() <= 20
+        && (data.history.size() == 0 || data.history[0] is map)
+        && data.updatedAt == request.time;
+    }
+
+    // Connection test endpoint
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // Admin registry
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list, write: if false;
+    }
+
+    // User Profiles
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin() || isStaffWithCap('canAccessOwnerPanel'));
+      allow list: if isAdmin() || isStaffWithCap('canAccessOwnerPanel');
+      allow create: if isValidId(uid)
+        && isValidUserProfile(incoming(), uid)
+        && (
+          isAdmin() ||
+          (isOwner(uid) && incoming().rank == 'Player' && (!('role' in incoming()) || incoming().role == 'Player') && incoming().gems == 0 && incoming().inventory.size() == 0 && incoming().totalWagered == 0)
+        );
+      allow update: if isValidId(uid)
+        && isValidUserProfile(incoming(), uid)
+        && (
+          isAdmin() ||
+          (
+            isStaffWithCap('canManageRoles')
+            && existing().rank != 'Owner'
+            && incoming().rank != 'Owner'
+            && (!('role' in incoming()) || incoming().role != 'Owner')
+            && incoming().uid == existing().uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['rank', 'role', 'permissions', 'updatedAt'])
+          ) ||
+          (
+            isStaffWithCap('canManageInventory')
+            && incoming().uid == existing().uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['gems', 'inventory', 'updatedAt'])
+          ) ||
+          (
+            isStaffWithCap('canMute')
+            && incoming().uid == existing().uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isMuted', 'mutedUntilMs', 'muteReason', 'updatedAt'])
+          ) ||
+          (
+            isStaffWithCap('canBan')
+            && existing().rank != 'Owner'
+            && incoming().uid == existing().uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isBanned', 'banReason', 'updatedAt'])
+          ) ||
+          (
+            isStaffWithCap('canWarn')
+            && incoming().uid == existing().uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['warnings', 'updatedAt'])
+          ) ||
+          (
+            isOwner(uid)
+            && incoming().rank == existing().rank
+            && (!('role' in existing()) || incoming().role == existing().role)
+            && incoming().uid == existing().uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'robloxId', 'robloxUsername', 'displayName', 'avatarUrl',
+              'gems', 'inventory', 'totalWagered', 'netProfit', 'biggestWin',
+              'played', 'won', 'lost', 'isVerified', 'verificationMethod', 'authProvider',
+              'discordId', 'discordUsername', 'discordAvatarUrl', 'discordGuildJoined',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Public Wager Leaderboard
+    match /leaderboard/{uid} {
+      allow get: if isValidId(uid) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isValidId(uid)
+        && isValidLeaderboard(incoming(), uid)
+        && (isOwner(uid) || isAdmin());
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // Live Multiplayer PvP Dice Duel Rooms
+    match /rooms/{roomId} {
+      allow get: if isValidId(roomId);
+      allow list: if true;
+      allow create: if isValidId(roomId)
+        && isVerifiedUser()
+        && isValidRoom(incoming(), roomId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().status == 'waiting'
+        && incoming().leftScore == 0
+        && incoming().rightScore == 0;
+      allow update: if isValidId(roomId)
+        && isVerifiedUser()
+        && isValidRoom(incoming(), roomId)
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && (!('mode' in existing()) || (('mode' in incoming()) && incoming().mode == existing().mode))
+        && (
+          isAdmin() ||
+          (
+            existing().status != 'completed'
+            && (
+              (existing().status == 'waiting' && incoming().status == 'live' && incoming().diff(existing()).affectedKeys().hasOnly(['rightPlayer', 'status', 'totalValue', 'updatedAt'])) ||
+              (existing().status == 'live' && incoming().diff(existing()).affectedKeys().hasOnly(['leftScore', 'rightScore', 'status', 'rounds', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isValidId(roomId) && (isAdmin() || (isVerifiedUser() && existing().createdByUid == request.auth.uid && existing().status == 'waiting'));
+    }
+
+    // Live Multiplayer PvP Coinflip Rooms
+    match /coinflips/{flipId} {
+      allow get: if isValidId(flipId);
+      allow list: if true;
+      allow create: if isValidId(flipId)
+        && isVerifiedUser()
+        && isValidCoinflip(incoming(), flipId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().status == 'waiting';
+      allow update: if isValidId(flipId)
+        && isVerifiedUser()
+        && isValidCoinflip(incoming(), flipId)
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().status == 'waiting'
+            && incoming().status == 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['rightPlayer', 'status', 'totalValue', 'winnerSide', 'winnerUid', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(flipId) && (isAdmin() || (isVerifiedUser() && existing().createdByUid == request.auth.uid && existing().status == 'waiting'));
+    }
+
+    // Live Multiplayer PvP Jackpot Vault Rounds
+    match /jackpots/{roundId} {
+      allow get: if isValidId(roundId);
+      allow list: if true;
+      allow create: if isValidId(roundId)
+        && isVerifiedUser()
+        && isValidJackpot(incoming(), roundId)
+        && incoming().createdAt == request.time
+        && incoming().status == 'waiting';
+      allow update: if isValidId(roundId)
+        && isVerifiedUser()
+        && isValidJackpot(incoming(), roundId)
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().status == 'waiting'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['entries', 'totalValue', 'endsAtMs', 'status', 'winnerUid', 'winnerUsername', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(roundId) && isAdmin();
+    }
+
+    // Live Chat Messages
+    match /chat/{msgId} {
+      allow get: if isValidId(msgId);
+      allow list: if true;
+      allow create: if isValidId(msgId)
+        && isVerifiedUser()
+        && isValidChatMessage(incoming())
+        && incoming().uid == request.auth.uid
+        && (!exists(/databases/$(database)/documents/users/$(request.auth.uid)) || (
+          !get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isBanned', false)
+          && !get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isMuted', false)
+        ))
+        && (
+          isAdmin() ||
+          ((!('isOwner' in incoming()) || incoming().isOwner == false) && (!('isAnnouncement' in incoming()) || incoming().isAnnouncement == false))
+        );
+      allow update: if false;
+      allow delete: if isValidId(msgId) && (isAdmin() || isStaffWithCap('canMute'));
+    }
+
+    // Owner-Managed Roblox Trade Queue
+    match /trades/{tradeId} {
+      allow get: if isValidId(tradeId) && isVerifiedUser() && (existing().uid == request.auth.uid || isAdmin() || isStaffWithCap('canManageTrades'));
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin() || isStaffWithCap('canManageTrades'));
+      allow create: if isValidId(tradeId)
+        && isVerifiedUser()
+        && isValidTradeRequest(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(tradeId)
+        && isVerifiedUser()
+        && isValidTradeRequest(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          isStaffWithCap('canManageTrades') ||
+          (
+            existing().uid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'declined'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(tradeId) && isAdmin();
+    }
+
+    // Transaction Ledger
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && isVerifiedUser() && (existing().uid == request.auth.uid || isAdmin() || isStaffWithCap('canManageInventory') || isStaffWithCap('canManageTrades'));
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin() || isStaffWithCap('canAccessOwnerPanel'));
+      allow create: if isValidId(txId)
+        && isVerifiedUser()
+        && isValidTransaction(incoming())
+        && (incoming().uid == request.auth.uid || isAdmin() || isStaffWithCap('canManageInventory') || isStaffWithCap('canManageTrades'));
+      allow update, delete: if false;
+    }
+
+    // Promo Codes
+    match /promoCodes/{code} {
+      allow get: if isValidId(code) && isVerifiedUser();
+      allow list: if isAdmin();
+      allow create: if isValidId(code) && isAdmin() && isValidPromoCode(incoming(), code) && incoming().createdAt == request.time;
+      allow update: if isValidId(code) && isAdmin() && isValidPromoCode(incoming(), code) && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(code) && isAdmin();
+    }
+
+    // Promo Redemptions
+    match /promoRedemptions/{redemptionId} {
+      allow get: if isValidId(redemptionId) && isVerifiedUser() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(redemptionId) && isVerifiedUser() && isValidPromoRedemption(incoming());
+      allow update, delete: if false;
+    }
+
+    // Global Site Config
+    match /siteConfig/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if false;
+      allow create, update: if isValidId(docId) && isAdmin() && isValidSiteConfig(incoming());
+      allow delete: if false;
+    }
+
+    // 5% PvP Tax Drops (created once by match winner, readable/claimable ONLY by Owner)
+    match /taxDrops/{dropId} {
+      allow get: if isValidId(dropId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(dropId)
+        && isVerifiedUser()
+        && isValidTaxDrop(incoming(), dropId)
+        && incoming().reportedByUid == request.auth.uid
+        && incoming().winnerUid == request.auth.uid
+        && incoming().claimed == false
+        && incoming().createdAt == request.time
+        && isMatchingCompletedWinner(incoming().matchType, incoming().matchId, request.auth.uid);
+      allow update: if isValidId(dropId)
+        && isAdmin()
+        && isValidTaxDrop(incoming(), dropId)
+        && incoming().id == existing().id
+        && incoming().matchType == existing().matchType
+        && incoming().matchId == existing().matchId
+        && incoming().reportedByUid == existing().reportedByUid
+        && incoming().winnerUid == existing().winnerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['claimed']);
+      allow delete: if isValidId(dropId) && isAdmin();
+    }
+
+    // Owner-Only PvP Tax Inventory (littlechimp_og / nadirgamer119@gmail.com)
+    match /taxTreasury/{docId} {
+      allow get: if isValidId(docId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(docId)
+        && docId == 'main'
+        && isAdmin()
+        && isValidTaxTreasury(incoming(), docId);
+      allow update: if isValidId(docId)
+        && docId == 'main'
+        && isAdmin()
+        && isValidTaxTreasury(incoming(), docId)
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'gems', 'pets', 'totalTaxGemsCollected', 'totalTaxPetsCollected',
+          'giveawaysCount', 'eventsCreated', 'history', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}

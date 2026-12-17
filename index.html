@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <script>
+      (function () {
+        try {
+          var ownDesc = Object.getOwnPropertyDescriptor(window, 'fetch');
+          var proto = Object.getPrototypeOf(window);
+          var protoDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'fetch') : null;
+          var targetDesc = ownDesc || protoDesc;
+          if (
+            targetDesc &&
+            typeof targetDesc.get === 'function' &&
+            !targetDesc.set &&
+            (!ownDesc || ownDesc.configurable)
+          ) {
+            var origGetter = targetDesc.get;
+            var customFetch;
+            Object.defineProperty(window, 'fetch', {
+              configurable: true,
+              enumerable: targetDesc.enumerable !== false,
+              get: function () {
+                return customFetch !== undefined ? customFetch : origGetter.call(window);
+              },
+              set: function (fn) {
+                customFetch = fn;
+              },
+            });
+          }
+        } catch (e) {}
+        window.addEventListener(
+          'error',
+          function (evt) {
+            if (evt && typeof evt.filename === 'string' && evt.filename.indexOf('chrome-extension://') === 0) {
+              evt.preventDefault();
+            }
+          },
+          true
+        );
+      })();
+    </script>
+    <link rel="icon" type="image/jpeg" href="/src/assets/images/nineflip_app_logo_1797430898345.jpg" />
+    <title>99flip — Pet Simulator 99 RAP Duels &amp; Trading Arena</title>
+    <meta
+      name="description"
+      content="99flip — Pet Simulator 99 gaming platform with live Big Games RAP counter, Dice Duels, Coinflip, Pet Vault, and 2026 Roblox Bio Verification."
+    />
+    <meta property="og:title" content="99flip — Pet Simulator 99 RAP Duels &amp; Trading Arena" />
+    <meta
+      property="og:description"
+      content="99flip — Pet Simulator 99 gaming platform with live Big Games RAP counter, Dice Duels, Coinflip, Pet Vault, and 2026 Roblox Bio Verification."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#090c14] text-slate-100 antialiased selection:bg-emerald-500/30 selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

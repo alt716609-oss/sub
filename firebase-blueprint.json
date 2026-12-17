@@ -1,0 +1,303 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated PS99Flip player profile, wallet gems, and vaulted pets.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "robloxId": { "type": "integer" },
+        "robloxUsername": { "type": "string", "maxLength": 32 },
+        "displayName": { "type": "string", "maxLength": 48 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "level": { "type": "integer" },
+        "xpPercent": { "type": "integer" },
+        "rank": { "type": "string", "enum": ["Owner", "Admin", "Moderator", "Helper", "VIP", "Player"] },
+        "role": { "type": "string", "enum": ["Owner", "Admin", "Moderator", "Helper", "VIP", "Player"] },
+        "permissions": { "type": "object" },
+        "gems": { "type": "integer" },
+        "inventory": { "type": "array" },
+        "totalWagered": { "type": "integer" },
+        "netProfit": { "type": "integer" },
+        "biggestWin": { "type": "integer" },
+        "played": { "type": "integer" },
+        "won": { "type": "integer" },
+        "lost": { "type": "integer" },
+        "isVerified": { "type": "boolean" },
+        "verificationMethod": { "type": "string", "maxLength": 64 },
+        "authProvider": { "type": "string", "enum": ["google", "discord", "roblox"] },
+        "discordId": { "type": "string", "maxLength": 32 },
+        "discordUsername": { "type": "string", "maxLength": 64 },
+        "discordAvatarUrl": { "type": "string", "maxLength": 512 },
+        "discordGuildJoined": { "type": "boolean" },
+        "isMuted": { "type": "boolean" },
+        "mutedUntilMs": { "type": "integer" },
+        "muteReason": { "type": "string", "maxLength": 160 },
+        "isBanned": { "type": "boolean" },
+        "banReason": { "type": "string", "maxLength": 160 },
+        "warnings": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "robloxUsername", "level", "rank", "gems", "inventory", "isVerified", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public wager leaderboard stats without private user data.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "robloxId": { "type": "integer" },
+        "username": { "type": "string", "maxLength": 32 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "level": { "type": "integer" },
+        "totalWagered": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "level", "totalWagered", "updatedAt"]
+    },
+    "DiceRoom": {
+      "title": "DiceRoom",
+      "description": "Live multiplayer PS99Flip PvP Dice Duel room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["waiting", "live", "completed"] },
+        "mode": { "type": "string", "enum": ["classic", "color"] },
+        "firstTo": { "type": "integer" },
+        "leftScore": { "type": "integer" },
+        "rightScore": { "type": "integer" },
+        "totalValue": { "type": "integer" },
+        "seedCommitment": { "type": "string", "maxLength": 128 },
+        "clientSeed": { "type": "string", "maxLength": 64 },
+        "leftPlayer": { "type": "object" },
+        "rightPlayer": { "type": "object" },
+        "rounds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "createdByUid", "status", "firstTo", "leftScore", "rightScore", "totalValue", "seedCommitment", "leftPlayer", "rounds", "createdAt", "updatedAt"]
+    },
+    "CoinflipGame": {
+      "title": "CoinflipGame",
+      "description": "Live multiplayer 1v1 PvP Coinflip match.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["waiting", "completed"] },
+        "creatorSide": { "type": "string", "enum": ["Ruby", "Sapphire"] },
+        "totalValue": { "type": "integer" },
+        "seedCommitment": { "type": "string", "maxLength": 128 },
+        "clientSeed": { "type": "string", "maxLength": 64 },
+        "leftPlayer": { "type": "object" },
+        "rightPlayer": { "type": "object" },
+        "winnerSide": { "type": "string" },
+        "winnerUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "createdByUid", "status", "creatorSide", "totalValue", "seedCommitment", "leftPlayer", "createdAt", "updatedAt"]
+    },
+    "JackpotRound": {
+      "title": "JackpotRound",
+      "description": "Live PvP multi-player Jackpot Vault pot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["waiting", "completed"] },
+        "totalValue": { "type": "integer" },
+        "endsAtMs": { "type": "integer" },
+        "seedCommitment": { "type": "string", "maxLength": 128 },
+        "entries": { "type": "array" },
+        "winnerUid": { "type": "string" },
+        "winnerUsername": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "status", "totalValue", "endsAtMs", "seedCommitment", "entries", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time community chat message.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "robloxId": { "type": "integer" },
+        "username": { "type": "string", "maxLength": 32 },
+        "level": { "type": "integer" },
+        "rankColor": { "type": "string", "maxLength": 24 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "text": { "type": "string", "maxLength": 200 },
+        "isOwner": { "type": "boolean" },
+        "isAnnouncement": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "level", "text", "createdAt"]
+    },
+    "TradeRequest": {
+      "title": "TradeRequest",
+      "description": "Owner-managed Roblox deposit/withdrawal trade queue request.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "robloxId": { "type": "integer" },
+        "robloxUsername": { "type": "string", "maxLength": 32 },
+        "type": { "type": "string", "enum": ["deposit", "withdraw_items", "withdraw_gems"] },
+        "note": { "type": "string", "maxLength": 200 },
+        "items": { "type": "array" },
+        "gemAmount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "in_trade", "completed", "declined"] },
+        "handledBy": { "type": "string", "maxLength": 32 },
+        "handledVia": { "type": "string", "enum": ["onsite", "discord"] },
+        "discordId": { "type": "string", "maxLength": 32 },
+        "discordUsername": { "type": "string", "maxLength": 64 },
+        "ticketChannelId": { "type": "string", "maxLength": 32 },
+        "ticketUrl": { "type": "string", "maxLength": 256 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "robloxUsername", "type", "items", "gemAmount", "status", "createdAt", "updatedAt"]
+    },
+    "TransactionRecord": {
+      "title": "TransactionRecord",
+      "description": "Player wallet ledger entry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 160 },
+        "amount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["Confirmed", "Pending"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "type", "description", "amount", "status", "createdAt"]
+    },
+    "PromoCode": {
+      "title": "PromoCode",
+      "description": "Redeemable gem promo code managed by Owner.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 32 },
+        "amount": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "amount", "active", "createdAt"]
+    },
+    "PromoRedemption": {
+      "title": "PromoRedemption",
+      "description": "Tracks single redemption of a promo code per user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "code", "createdAt"]
+    },
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "Global PS99Flip site configuration controlled by Owner.",
+      "type": "object",
+      "properties": {
+        "holderRobloxUsername": { "type": "string", "maxLength": 32 },
+        "tradeServerUrl": { "type": "string", "maxLength": 256 },
+        "queueOpen": { "type": "boolean" },
+        "showHolidayLights": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["holderRobloxUsername", "queueOpen", "showHolidayLights", "updatedAt"]
+    },
+    "TaxDrop": {
+      "title": "TaxDrop",
+      "description": "5% PvP tax drop emitted once by a match winner for reconciliation into the Owner-only Tax Inventory.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchType": { "type": "string", "enum": ["duel", "coinflip", "jackpot"] },
+        "matchId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "winnerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "winnerUsername": { "type": "string", "maxLength": 32 },
+        "potValue": { "type": "integer" },
+        "taxGems": { "type": "integer" },
+        "taxPets": { "type": "array" },
+        "claimed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "matchType", "matchId", "reportedByUid", "winnerUid", "winnerUsername", "potValue", "taxGems", "taxPets", "claimed", "createdAt"]
+    },
+    "TaxTreasury": {
+      "title": "TaxTreasury",
+      "description": "Owner-only PvP Tax Inventory holding 5% fees for vault claims, giveaways, and promo events.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gems": { "type": "integer" },
+        "pets": { "type": "array" },
+        "totalTaxGemsCollected": { "type": "integer" },
+        "totalTaxPetsCollected": { "type": "integer" },
+        "giveawaysCount": { "type": "integer" },
+        "eventsCreated": { "type": "integer" },
+        "history": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "gems", "pets", "totalTaxGemsCollected", "totalTaxPetsCollected", "giveawaysCount", "eventsCreated", "history", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account, gem balance, and pet vault."
+    },
+    "/leaderboard/{uid}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public wager race leaderboard entries."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/DiceRoom" },
+      "description": "Active and completed Dice Duel rooms."
+    },
+    "/coinflips/{flipId}": {
+      "schema": { "$ref": "#/entities/CoinflipGame" },
+      "description": "Active and completed PvP Coinflip rooms."
+    },
+    "/jackpots/{roundId}": {
+      "schema": { "$ref": "#/entities/JackpotRound" },
+      "description": "Active and completed PvP Jackpot Vault rounds."
+    },
+    "/chat/{msgId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time community chat messages."
+    },
+    "/trades/{tradeId}": {
+      "schema": { "$ref": "#/entities/TradeRequest" },
+      "description": "Owner-managed Roblox deposit and withdrawal trade queue."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/TransactionRecord" },
+      "description": "Per-user wallet transaction ledger."
+    },
+    "/promoCodes/{code}": {
+      "schema": { "$ref": "#/entities/PromoCode" },
+      "description": "Owner-created promo codes."
+    },
+    "/promoRedemptions/{redemptionId}": {
+      "schema": { "$ref": "#/entities/PromoRedemption" },
+      "description": "Per-user promo redemption locks."
+    },
+    "/siteConfig/{docId}": {
+      "schema": { "$ref": "#/entities/SiteConfig" },
+      "description": "Global Owner-controlled trade holder and site config."
+    },
+    "/taxDrops/{dropId}": {
+      "schema": { "$ref": "#/entities/TaxDrop" },
+      "description": "Pending and claimed 5% PvP tax drops from completed matches."
+    },
+    "/taxTreasury/{docId}": {
+      "schema": { "$ref": "#/entities/TaxTreasury" },
+      "description": "Owner-only PvP Tax Inventory and history."
+    }
+  }
+}
